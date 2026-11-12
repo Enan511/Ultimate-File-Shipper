@@ -1,0 +1,69 @@
+[package]
+name = "ultimate-file-shipper"
+version = "0.1.0"
+description = "Private, zero-staging desktop file sharing"
+edition = "2021"
+rust-version = "1.99"
+default-run = "ultimate-file-shipper"
+
+[lib]
+name = "ufs"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[features]
+default = ["desktop"]
+desktop = ["dep:tauri", "dep:tauri-build", "dep:tauri-plugin-dialog", "dep:tauri-plugin-notification", "dep:arboard"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [], optional = true }
+
+[dependencies]
+anyhow = "1"
+async-stream = "0.3"
+async_zip = { version = "0.0.19", features = ["tokio", "deflate"] }
+axum = { version = "0.8", features = ["http1", "json", "tokio"] }
+base64 = "0.22"
+bytes = "1"
+futures-util = { version = "0.3", features = ["io"] }
+hmac = "0.12"
+httpdate = "1"
+if-addrs = "0.14"
+mime_guess = "2"
+percent-encoding = "2"
+rand = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+subtle = "2"
+tokio = { version = "1", features = ["full"] }
+tokio-util = { version = "0.7", features = ["rt", "io", "compat"] }
+tower-http = { version = "0.6", features = ["trace", "set-header", "limit"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+walkdir = "2"
+tauri = { version = "2", features = ["tray-icon", "image-png", "image-ico"], optional = true }
+tauri-plugin-dialog = { version = "2", optional = true }
+tauri-plugin-notification = { version = "2", optional = true }
+arboard = { version = "3", default-features = false, optional = true }
+
+[dev-dependencies]
+http-body-util = "0.1"
+tempfile = "3"
+tower = { version = "0.5", features = ["util"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[[bin]]
+name = "ultimate-file-shipper"
+path = "src/main.rs"
+required-features = ["desktop"]
+
+[[bin]]
+name = "ufs-server"
+path = "src/bin/ufs-server.rs"
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+strip = true
+panic = "abort"

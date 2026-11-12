@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0B0E14" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Receive files · UFS</title>
+    <link rel="stylesheet" href="/receiver.css" />
+    <script src="/receiver.js" defer></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="Ultimate File Shipper"
+        ><span class="brand-mark">u<span>↗</span></span
+        ><span>ultimate<span class="dim">fileshipper</span></span></a
+      ><span class="secure"><i></i> Private sharing</span>
+    </header>
+    <main>
+      <section id="locked" class="lock-card">
+        <div class="lock-symbol" aria-hidden="true">
+          <svg
+            width="28"
+            height="28"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.4"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <rect x="5" y="10" width="14" height="11" rx="3" />
+            <path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3" />
+          </svg>
+        </div>
+        <span class="eyebrow">A LITTLE CLOSER</span>
+        <h1>Good things.<br /><span>Sent your way.</span></h1>
+        <p>Your host has files for you. Enter the session PIN or password to take a look.</p>
+        <form id="unlock-form">
+          <label for="pin">Session PIN or password</label
+          ><input
+            id="pin"
+            name="pin"
+            type="password"
+            placeholder="Enter your PIN"
+            autocomplete="off"
+            maxlength="128"
+            required
+            autofocus
+          /><button class="primary" type="submit" id="unlock">
+            Unlock shared files <span>↗</span>
+          </button>
+        </form>
+        <p id="auth-error" class="error" role="alert"></p>
+        <div class="lock-foot">
+          Download only <span>·</span> No account needed <span>·</span> Direct from the host
+        </div>
+      </section>
+      <section id="unlocked" hidden>
+        <div class="page-heading">
+          <div>
+            <span class="eyebrow">READY WHEN YOU ARE</span>
+            <h1>Your delivery <span class="green">has arrived.</span></h1>
+            <p id="file-summary">Files shared directly from the host’s device.</p>
+          </div>
+          <button id="logout" class="subtle">Lock session ↗</button>
+        </div>
+        <div class="toolbar">
+          <label class="wake"
+            ><input id="wake-toggle" type="checkbox" /> Keep screen awake while downloading</label
+          ><button id="download-all" class="primary">↓ Download all (.zip)</button>
+        </div>
+        <p class="wake-note" id="wake-note" role="status"></p>
+        <div id="files" class="files"></div>
+        <div id="activity-section" hidden>
+          <div class="section-heading">
+            <h2>Your transfers</h2>
+            <span>Live from the host</span>
+          </div>
+          <div id="activity" class="activity"></div>
+          <p class="hint">
+            Your browser saves large files directly and supports resume for individual files. “Sent”
+            measures bytes delivered by the host; check your browser’s Downloads for saved files.
+          </p>
+        </div>
+      </section>
+    </main>
+    <footer>
+      <span>UFS <span class="dim">/</span> your files, a little closer.</span
+      ><span>Made for the way you share.</span>
+    </footer>
+    <dialog id="preview">
+      <div class="preview-head">
+        <h2 id="preview-name"></h2>
+        <button id="close-preview" class="icon-button" aria-label="Close preview">✕</button>
+      </div>
+      <div id="preview-content"></div>
+    </dialog>
+    <dialog id="confirm">
+      <div class="confirm-content">
+        <span class="eyebrow">CONFIRM SAVED DOWNLOAD</span>
+        <h2>Safely on your device?</h2>
+        <p id="confirm-text"></p>
+        <p>
+          The host enabled source deletion. Confirming will permanently delete the downloaded
+          original files on the host’s device.
+        </p>
+        <div class="confirm-actions">
+          <button id="confirm-cancel" class="subtle">Keep original for now</button
+          ><button id="confirm-saved" class="primary">I saved the complete file</button>
+        </div>
+      </div>
+    </dialog>
+    <div id="toast" role="status" class="toast" hidden></div>
+  </body>
+</html>

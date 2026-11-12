@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "Local dashboard only. Receiver pages have no Tauri capabilities.",
+  "windows": ["main"],
+  "permissions": ["core:default", "dialog:allow-open"]
+}

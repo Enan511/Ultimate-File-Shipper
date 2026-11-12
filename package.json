@@ -1,0 +1,47 @@
+{
+  "name": "ultimate-file-shipper",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview --host 127.0.0.1",
+    "tauri": "node scripts/native.mjs",
+    "desktop": "node scripts/native.mjs dev",
+    "desktop:build": "node scripts/native.mjs build",
+    "prepare:tunnel": "node scripts/prepare-tunnel.mjs",
+    "prepare:icons": "node scripts/prepare-icons.mjs",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "test:native": "node scripts/native-smoke.mjs",
+    "format": "prettier --write src scripts tests *.json *.ts *.html src-tauri/web/* src-tauri/tauri.conf.json src-tauri/capabilities/*.json",
+    "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml --no-default-features",
+    "check:rust": "node scripts/native.mjs clippy"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "^5.3.0",
+    "@tauri-apps/api": "^2.10.1",
+    "@tauri-apps/plugin-dialog": "^2.6.0",
+    "framer-motion": "^12.23.24",
+    "lucide-react": "^0.577.0",
+    "qrcode.react": "^4.2.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.58.2",
+    "@tailwindcss/vite": "^4.3.5",
+    "@tauri-apps/cli": "^2.12.4",
+    "@types/node": "^24.10.0",
+    "@types/react": "^19.2.7",
+    "@types/react-dom": "^19.2.3",
+    "@vitejs/plugin-react": "^5.1.4",
+    "prettier": "^3.10.0",
+    "sharp": "^0.35.5",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^5.9.3",
+    "vite": "^8.3.8",
+    "vitest": "^4.1.0"
+  }
+}

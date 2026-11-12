@@ -1,0 +1,37 @@
+name: Verify UFS
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - run: npm run prepare:tunnel
+      - run: npm run build
+      - run: npm test
+      - run: npm run test:rust
+      - run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
+      - run: npm run check:rust
+      - run: npx playwright install chromium
+      - run: npm run test:e2e
+      - run: npm audit --audit-level=high
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ufs-verification
+          path: |
+            artifacts/*.png
+            test-results/
