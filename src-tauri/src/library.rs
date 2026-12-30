@@ -24,6 +24,9 @@ pub struct LibraryRoot {
     pub id: Uuid,
     pub path: PathBuf,
     pub available: bool,
+    /// Folders chosen for the library are remembered. Those that are here because the
+    /// host shared a folder with videos leave with that share.
+    pub saved: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -53,6 +56,7 @@ pub struct RootView {
     pub name: String,
     pub path: String,
     pub available: bool,
+    pub saved: bool,
     pub movies: usize,
     pub size: u64,
 }
@@ -85,6 +89,13 @@ impl LibraryRoot {
             id: stable_id(&path),
             path,
             available,
+            saved: true,
+        }
+    }
+    pub fn shared(path: PathBuf) -> Self {
+        Self {
+            saved: false,
+            ..Self::new(path, true)
         }
     }
     pub fn inspect(path: &str) -> Result<Self> {
@@ -143,6 +154,7 @@ impl Library {
                         name: root.name(),
                         path: display_path(&root.path),
                         available: root.available,
+                        saved: root.saved,
                         movies,
                         size,
                     }
@@ -158,7 +170,11 @@ pub fn save(path: &Path, roots: &[LibraryRoot]) -> Result<()> {
         std::fs::create_dir_all(parent)?;
     }
     let saved = Saved {
-        folders: roots.iter().map(|root| root.path.clone()).collect(),
+        folders: roots
+            .iter()
+            .filter(|root| root.saved)
+            .map(|root| root.path.clone())
+            .collect(),
     };
     let temp = path.with_extension("json.tmp");
     std::fs::write(&temp, serde_json::to_vec_pretty(&saved)?)?;
@@ -174,7 +190,8 @@ fn stable_id(path: &Path) -> Uuid {
     uuid::Builder::from_random_bytes(id).into_uuid()
 }
 
-fn video_mime(path: &Path, size: u64) -> Option<&'static str> {
+/// The type to serve a video as, or nothing for any other file.
+pub fn video_mime(path: &Path, size: u64) -> Option<&'static str> {
     let extension = path.extension()?.to_str()?.to_ascii_lowercase();
     Some(match extension.as_str() {
         "mp4" | "m4v" => "video/mp4",
@@ -262,6 +279,7 @@ pub fn scan(roots: &[LibraryRoot]) -> Scan {
                         size,
                         is_directory: false,
                         file_count: 1,
+                        video_count: 1,
                         mime: mime.into(),
                         delete_after: false,
                         added_at: modified_at,

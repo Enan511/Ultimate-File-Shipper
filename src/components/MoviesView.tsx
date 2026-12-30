@@ -16,6 +16,7 @@ export default function MoviesView({
   online,
   busy,
   onPick,
+  onKeep,
   onRefresh,
   onRemove,
   onToggle,
@@ -25,6 +26,7 @@ export default function MoviesView({
   online: boolean;
   busy: string | null;
   onPick: () => void;
+  onKeep: (path: string) => void;
   onRefresh: () => void;
   onRemove: (id: string) => void;
   onToggle: () => void;
@@ -42,7 +44,7 @@ export default function MoviesView({
           <p>
             {scanning || busy === 'add_library_folders'
               ? 'Looking for movies…'
-              : 'Remembered after a restart. New movies appear automatically.'}
+              : 'Receivers can open these folders. New movies appear automatically.'}
           </p>
         </div>
         {roots.length > 0 && (
@@ -72,6 +74,16 @@ export default function MoviesView({
                     {root.path}
                   </span>
                 </div>
+                {!root.saved && (
+                  <button
+                    className="button small"
+                    onClick={() => onKeep(root.path)}
+                    disabled={!!busy}
+                    title="From Shared files. Keep it here after a restart."
+                  >
+                    Remember folder
+                  </button>
+                )}
                 {root.available || scanning ? (
                   <span className="file-size">
                     {root.movies} {root.movies === 1 ? 'movie' : 'movies'}

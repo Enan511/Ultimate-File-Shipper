@@ -19,6 +19,9 @@ pub struct SharedItem {
     pub size: u64,
     pub is_directory: bool,
     pub file_count: u64,
+    /// Videos inside a shared folder. These can be browsed as well as downloaded in the ZIP.
+    #[serde(skip)]
+    pub video_count: u64,
     pub mime: String,
     pub delete_after: bool,
     pub added_at: u64,
@@ -93,6 +96,7 @@ pub fn inspect(path: PathBuf) -> Result<SharedItem> {
         size: stamp.size,
         is_directory: stamp.is_directory,
         file_count: 1,
+        video_count: 0,
         mime: if stamp.is_directory {
             "application/zip".into()
         } else {
@@ -115,6 +119,13 @@ pub fn inspect(path: PathBuf) -> Result<SharedItem> {
                         .context("Folder size overflow")
                 })?;
         item.file_count = entries.iter().filter(|e| !e.stamp.is_directory).count() as u64;
+        item.video_count = entries
+            .iter()
+            .filter(|e| {
+                !e.stamp.is_directory
+                    && crate::library::video_mime(&e.stamp.path, e.stamp.size).is_some()
+            })
+            .count() as u64;
     }
     Ok(item)
 }

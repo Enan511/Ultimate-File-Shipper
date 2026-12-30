@@ -24,8 +24,12 @@ const fixture = await mkdtemp(join(tmpdir(), 'ufs-native-smoke-'));
 const samplePath = join(fixture, 'UFS smoke sample.bin'),
   picturePath = join(fixture, 'UFS smoke preview.png');
 const moviesPath = join(fixture, 'UFS smoke movies');
-await mkdir(moviesPath);
+await mkdir(join(moviesPath, 'Series', 'Season 1'), { recursive: true });
 await copyFile(join(root, 'tests/fixtures/clip.webm'), join(moviesPath, 'Smoke film.webm'));
+await copyFile(
+  join(root, 'tests/fixtures/clip.webm'),
+  join(moviesPath, 'Series', 'Season 1', 'Episode 1.webm'),
+);
 await writeFile(samplePath, Buffer.alloc(6 * 1024 * 1024, 42));
 await writeFile(
   picturePath,
@@ -38,6 +42,9 @@ const child = spawn(executable, [], {
   cwd: root,
   env: {
     ...process.env,
+    // Keep away from the settings and browser profile of an app that is in use.
+    UFS_CONFIG_DIR: join(fixture, 'config'),
+    WEBVIEW2_USER_DATA_FOLDER: join(fixture, 'webview'),
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:
       '--remote-debugging-port=19223 --remote-debugging-address=127.0.0.1',
   },
@@ -100,17 +107,20 @@ try {
     )
     .toBe(true);
   checkpoint('native file entry and explicit source-deletion confirmation');
-  // The folder picker is a native dialog, so the same command is called directly.
-  await page.evaluate(
-    (paths) => window.__TAURI_INTERNALS__.invoke('add_library_folders', { paths }),
-    [moviesPath],
-  );
+  // The folder picker is a native dialog, so add the folder by path. Its videos can then be browsed.
+  await page.keyboard.press('Control+k');
+  await page.getByRole('textbox', { name: 'ORIGINAL FILE OR FOLDER PATHS' }).fill(moviesPath);
+  await page.getByRole('button', { name: 'Add to shared files', exact: true }).click();
+  await expect.poll(async () => (await snapshot()).library.roots.length).toBeGreaterThan(0);
+  await expect.poll(async () => (await snapshot()).items.length).toBe(3);
   movieFolder = (await snapshot()).library.roots.find((root) => root.name === 'UFS smoke movies');
-  expect(movieFolder.movies).toBe(1);
+  expect(movieFolder.movies).toBe(2);
   await page.locator('nav').getByRole('button', { name: 'Movies', exact: true }).click();
   await expect(page.getByRole('listitem').filter({ hasText: 'UFS smoke movies' })).toContainText(
-    '1 movie',
+    '2 movies',
   );
+  await page.getByRole('button', { name: 'Remember folder' }).click();
+  await expect.poll(async () => (await snapshot()).library.roots[0].saved).toBe(true);
   await page.screenshot({ path: join(root, 'artifacts/native-movies.png') });
   checkpoint('movie folder registration and scan');
   await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
@@ -125,6 +135,10 @@ try {
   expect(download.status()).toBe(200);
   expect((await download.body()).length).toBe(6 * 1024 * 1024);
   const library = await (await client.get('/api/library')).json();
+  expect(library.movies.map((movie) => movie.name).sort()).toEqual([
+    'Episode 1.webm',
+    'Smoke film.webm',
+  ]);
   const film = library.movies.find((movie) => movie.name === 'Smoke film.webm');
   const stream = await client.get(`/api/preview/${film.id}`, { headers: { Range: 'bytes=0-3' } });
   expect(stream.status()).toBe(206);
@@ -242,5 +256,5 @@ try {
     absolute.startsWith(resolve(tmpdir()) + sep) &&
     basename(absolute).startsWith('ufs-native-smoke-')
   )
-    await rm(absolute, { recursive: true, force: true });
+    await rm(absolute, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
 }

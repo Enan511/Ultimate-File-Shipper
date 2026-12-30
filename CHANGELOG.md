@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.2
+
+- **Add movie folders** is on the dashboard and in Quick Add, so whole folders no longer have to be found under Movies.
+- A folder shared through Add files can now be opened too: receivers can stream or download each video in it, not only the whole ZIP. **Remember folder** on the Movies page keeps it after a restart.
+- The receiver's Movies tab is browsed folder by folder. Search and sort still look through every folder below the current one.
+- Each build updates `artifacts/current/`, so a shortcut to it always opens the newest version.
+
+## 0.2.1
+
+- **Play in app** on every movie gives a link to copy into any player that opens network links, with no PIN needed in the player.
+- Android opens the link in the default video player or lets you choose one. iPhone and iPad offer VLC and Infuse. Computers open a playlist file in their default player.
+
 ## 0.2.0 — Movie server
 
 - Movies page in the desktop app: choose folders once, and every video inside them (including subfolders) can be browsed from other devices. Folders are remembered after a restart, and new movies appear automatically.

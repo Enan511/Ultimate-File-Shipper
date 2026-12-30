@@ -1403,3 +1403,13 @@ body {
   font-size: 14px;
   color: #8ca1b0;
 }
+.heading-right {
+  flex-direction: row;
+  align-items: center;
+}
+.add-options .movie-option {
+  grid-column: 1 / -1;
+  min-height: 0;
+  background: #00f59b0d;
+  border-color: #00f59b40;
+}

@@ -312,7 +312,12 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
-            let manager = Manager::new(Some(app.path().app_config_dir()?.join("settings.json")));
+            // Automated tests must not touch the settings of an installed app.
+            let config = match std::env::var_os("UFS_CONFIG_DIR") {
+                Some(directory) => directory.into(),
+                None => app.path().app_config_dir()?,
+            };
+            let manager = Manager::new(Some(config.join("settings.json")));
             let minimize = tauri::async_runtime::block_on(async {
                 manager.state.read().await.settings.minimize_to_tray
             });

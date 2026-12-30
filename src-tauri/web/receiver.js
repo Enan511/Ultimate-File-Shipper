@@ -16,10 +16,13 @@ const state = {
   library: { version: null, roots: [], movies: [] },
   libraryAt: 0,
   view: null,
+  path: [],
   shown: 0,
   watching: null,
+  playing: null,
 };
 const PAGE = 60;
+const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const coarsePointer = matchMedia('(pointer: coarse)');
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -85,7 +88,7 @@ function lock() {
   // Versions restart with the host, so an old one must not hide a new library.
   state.library = { version: null, roots: [], movies: [] };
   state.libraryAt = 0;
-  if ($('preview').open) $('preview').close();
+  for (const id of ['player', 'preview']) if ($(id).open) $(id).close();
   releaseWake();
 }
 async function unlock(pin) {
@@ -119,7 +122,8 @@ async function loadFiles() {
   state.authenticated = true;
   $('locked').hidden = true;
   $('unlocked').hidden = false;
-  const signature = JSON.stringify(data.items);
+  // Folder cards also depend on which videos the library has found.
+  const signature = JSON.stringify([data.items, state.library.version]);
   if (signature !== state.lastFiles) {
     state.lastFiles = signature;
     state.items = data.items;
@@ -134,32 +138,25 @@ async function loadLibrary() {
   state.libraryAt = Date.now();
   if (!data.movies) return;
   const roots = new Map(data.roots.map((root) => [root.id, root.name]));
-  const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
   state.library = {
     version: data.version,
     roots: data.roots,
     movies: data.movies
       .map((movie) => {
         const dot = movie.name.lastIndexOf('.');
-        const place = [roots.get(movie.root), ...movie.folder.split('/').filter(Boolean)];
+        const folders = movie.folder.split('/').filter(Boolean);
+        const place = [roots.get(movie.root), ...folders];
         return {
           ...movie,
           title: dot > 0 ? movie.name.slice(0, dot) : movie.name,
           type: dot > 0 ? movie.name.slice(dot + 1).toUpperCase() : 'VIDEO',
+          path: [movie.root, ...folders],
           place: place.join(' › '),
           text: `${movie.name} ${place.join(' ')}`.toLowerCase(),
         };
       })
       .sort((a, b) => byName.compare(a.title, b.title) || byName.compare(a.place, b.place)),
   };
-  const folder = $('movie-folder');
-  const chosen = folder.value;
-  folder.replaceChildren(
-    new Option('All folders', ''),
-    ...data.roots.map((root) => new Option(root.name, root.id)),
-  );
-  folder.value = roots.has(chosen) ? chosen : '';
-  folder.hidden = data.roots.length < 2;
   renderMovies(true);
 }
 function renderViews() {
@@ -179,20 +176,38 @@ function renderViews() {
   $('file-summary').textContent =
     `${list.length} ${noun}${list.length === 1 ? '' : 's'} · ${fmt(list.reduce((sum, item) => sum + item.size, 0))} · Direct from the host’s device`;
 }
+// Where the visitor is: a library folder id followed by folder names.
+function currentPath() {
+  const { roots, movies } = state.library;
+  // One library folder needs no extra step to open it.
+  const path = state.path.length || roots.length !== 1 ? [...state.path] : [roots[0].id];
+  while (path.length && !movies.some((movie) => within(movie, path))) path.pop();
+  return path;
+}
+const within = (movie, path) => path.every((part, index) => movie.path[index] === part);
+function openFolder(path) {
+  state.path = path;
+  $('movie-search').value = '';
+  // The browser's back button returns to the folder above.
+  history.pushState({ path }, '');
+  renderMovies();
+  $('views').scrollIntoView({ block: 'start' });
+}
 // A library update keeps the list as long as it was, so it never jumps while scrolling.
 function renderMovies(keep = false) {
   const words = $('movie-search').value.toLowerCase().split(/\s+/).filter(Boolean);
-  const folder = $('movie-folder').value;
-  const found = state.library.movies.filter(
-    (movie) =>
-      (!folder || movie.root === folder) && words.every((word) => movie.text.includes(word)),
-  );
   const sort = $('movie-sort').value;
+  const path = currentPath();
+  let found = state.library.movies.filter(
+    (movie) => within(movie, path) && words.every((word) => movie.text.includes(word)),
+  );
   if (sort === 'new') found.sort((a, b) => b.modified - a.modified);
   if (sort === 'size') found.sort((a, b) => b.size - a.size);
+  // Searching or sorting looks through every folder below this one.
+  if (!words.length && sort === 'name') found = byFolder(found, path);
   state.shown = keep ? Math.max(state.shown, PAGE) : PAGE;
   state.found = found;
-  $('movies').replaceChildren(...found.slice(0, state.shown).map(movieCard));
+  $('movies').replaceChildren(...found.slice(0, state.shown).map(entryCard));
   if (!found.length)
     $('movies').append(
       element(
@@ -204,7 +219,70 @@ function renderMovies(keep = false) {
       ),
     );
   $('movies-more').hidden = found.length <= state.shown;
+  renderPath(path);
   renderButtons();
+}
+function byFolder(movies, path) {
+  const folders = new Map();
+  const loose = [];
+  for (const movie of movies) {
+    const name = movie.path[path.length];
+    if (name === undefined) loose.push(movie);
+    else if (folders.has(name)) folders.get(name).push(movie);
+    else folders.set(name, [movie]);
+  }
+  const groups = [];
+  for (const [name, inside] of folders) {
+    // A folder around a single film would only be an extra tap.
+    if (inside.length === 1) loose.push(inside[0]);
+    else
+      groups.push({
+        target: [...path, name],
+        name: folderName(name, path.length),
+        count: inside.length,
+        size: inside.reduce((sum, movie) => sum + movie.size, 0),
+      });
+  }
+  groups.sort((a, b) => byName.compare(a.name, b.name));
+  loose.sort((a, b) => byName.compare(a.title, b.title));
+  return [...groups, ...loose];
+}
+const folderName = (part, depth) =>
+  depth ? part : state.library.roots.find((root) => root.id === part)?.name || 'Movies';
+function renderPath(path) {
+  const top = state.library.roots.length === 1 ? 1 : 0;
+  const nav = $('movie-path');
+  nav.hidden = path.length <= top;
+  if (nav.hidden) return nav.replaceChildren();
+  const steps = path.map((part, index) => [folderName(part, index), path.slice(0, index + 1)]);
+  if (!top) steps.unshift(['All folders', []]);
+  nav.replaceChildren(
+    ...steps.flatMap(([name, target], index) => {
+      if (index === steps.length - 1) {
+        const here = element('span', '', name);
+        here.setAttribute('aria-current', 'page');
+        return [here];
+      }
+      const button = element('button', '', name);
+      button.type = 'button';
+      button.addEventListener('click', () => openFolder(target));
+      return [button, element('i', '', '›')];
+    }),
+  );
+}
+const entryCard = (entry) => (entry.target ? folderCard(entry) : movieCard(entry));
+function folderCard(entry) {
+  const card = element('button', 'folder-card');
+  card.type = 'button';
+  const info = element('span', 'file-info');
+  info.append(
+    element('strong', '', entry.name),
+    element('span', '', `${entry.count} videos · ${fmt(entry.size)}`),
+  );
+  card.append(element('span', 'file-icon', '▤'), info, element('span', 'folder-open', '›'));
+  card.setAttribute('aria-label', `Open ${entry.name}, ${entry.count} videos`);
+  card.addEventListener('click', () => openFolder(entry.target));
+  return card;
 }
 function movieCard(movie) {
   const card = element('article', 'file movie');
@@ -227,7 +305,10 @@ function movieCard(movie) {
   dressButton(download, 'Download');
   download.setAttribute('aria-label', `Download ${movie.title}`);
   download.addEventListener('click', start);
-  actions.append(stream, download);
+  const app = element('button', 'subtle', '↗ Play in app');
+  app.setAttribute('aria-label', `Play ${movie.title} in another app`);
+  app.addEventListener('click', () => openPlayer(movie));
+  actions.append(stream, app, download);
   body.append(top, actions);
   card.append(swipeLane(), body);
   swipeToDownload(card, body, start);
@@ -289,6 +370,17 @@ function renderFiles() {
       button.addEventListener('click', () => preview(item));
       actions.append(button);
     }
+    const videos = state.library.movies.some((movie) => movie.root === item.library);
+    if (videos) {
+      const button = element('button', 'subtle', '▷ Open videos');
+      button.setAttribute('aria-label', `Open videos in ${item.name}`);
+      button.addEventListener('click', () => {
+        state.view = 'movies';
+        renderViews();
+        openFolder([item.library]);
+      });
+      actions.append(button);
+    }
     const start = () =>
       downloadFile(
         `/api/download/${item.id}`,
@@ -297,7 +389,7 @@ function renderFiles() {
       );
     const download = element('button', 'primary download');
     download.dataset.key = item.id;
-    dressButton(download, 'Download');
+    dressButton(download, videos ? 'Download ZIP' : 'Download');
     download.setAttribute('aria-label', `Download ${item.name}`);
     download.addEventListener('click', start);
     actions.append(download);
@@ -544,48 +636,102 @@ function watch(movie) {
   state.watching = movie;
   $('external').hidden = false;
   $('external-text').textContent =
-    'No picture or no sound? This browser may not support the format. VLC plays almost everything.';
+    'No picture or no sound? This browser may not support the format. Players such as VLC handle almost everything.';
   // Seeking opens new requests. The id lets the host show them as one viewing.
   preview({
     name: movie.title,
     mime: 'video/',
     url: `/api/preview/${movie.id}?request=${requestId()}`,
-    failed: 'This browser can’t play this movie. Open it in VLC or download it.',
+    failed: 'This browser can’t play this movie. Play it in another app or download it.',
   });
 }
-async function openExternal() {
-  const movie = state.watching;
-  if (!movie) return;
-  const button = $('open-external');
-  button.disabled = true;
+// The ways this device can hand a link to a video player.
+function playerApps(movie, url, playlist) {
+  const agent = navigator.userAgent;
+  if (/android/i.test(agent)) {
+    const store = 'https://play.google.com/store/apps/details?id=org.videolan.vlc';
+    // Without a package name, Android uses the default player or asks which one to use.
+    return {
+      apps: [
+        {
+          label: 'Open in video player',
+          href: `intent://${url.host}${url.pathname}#Intent;action=android.intent.action.VIEW;scheme=${url.protocol.slice(0, -1)};type=video/*;S.title=${encodeURIComponent(movie.title)};S.browser_fallback_url=${encodeURIComponent(store)};end`,
+        },
+      ],
+      note: 'Android opens your default video player, or lets you choose one.',
+    };
+  }
+  if (
+    /iphone|ipad|ipod/i.test(agent) ||
+    (/macintosh/i.test(agent) && navigator.maxTouchPoints > 1)
+  ) {
+    const target = encodeURIComponent(url.href);
+    return {
+      apps: [
+        {
+          label: 'Open in VLC',
+          href: `vlc-x-callback://x-callback-url/stream?url=${target}`,
+        },
+        { label: 'Open in Infuse', href: `infuse://x-callback-url/play?url=${target}` },
+      ],
+      note: 'iPhone and iPad have no default video player, so pick an app you have installed. For any other player, copy the link.',
+    };
+  }
+  return {
+    apps: [{ label: 'Open in video player', href: playlist, download: true }],
+    note: 'This downloads a small playlist file. Open it to start the movie in the player your computer uses for playlists.',
+  };
+}
+async function openPlayer(movie) {
+  for (const media of $('preview-content').querySelectorAll('video')) media.pause();
+  $('player-movie').textContent = movie.title;
+  $('player-link').value = '';
+  $('player-note').textContent = 'Creating a link…';
+  $('player-error').textContent = '';
+  $('copy-link').textContent = 'Copy link';
+  $('copy-link').disabled = true;
+  $('player-apps').replaceChildren();
+  state.playing = movie;
+  $('player').showModal();
   try {
     const link = await api(`/api/library/${movie.id}/link`, { method: 'POST' });
-    for (const media of $('preview-content').querySelectorAll('video')) media.pause();
+    // Another movie may have been opened while this link was on its way.
+    if (state.playing !== movie) return;
     const url = new URL(link.url, location.href);
-    const agent = navigator.userAgent;
-    if (/android/i.test(agent)) {
-      // Android offers VLC in the Play Store when it is not installed.
-      location.href = `intent://${url.host}${url.pathname}#Intent;scheme=${url.protocol.slice(0, -1)};type=video/*;package=org.videolan.vlc;end`;
-    } else if (
-      /iphone|ipad|ipod/i.test(agent) ||
-      (/macintosh/i.test(agent) && navigator.maxTouchPoints > 1)
-    ) {
-      location.href = `vlc-x-callback://x-callback-url/stream?url=${encodeURIComponent(url.href)}`;
-      toast('Nothing happened? Install VLC from the App Store, then try again.');
-    } else {
-      const playlist = element('a');
-      playlist.href = link.playlist;
-      playlist.download = '';
-      document.body.append(playlist);
-      playlist.click();
-      playlist.remove();
-      toast('Open the downloaded playlist file with VLC to start the movie.');
-    }
+    const { apps, note } = playerApps(movie, url, link.playlist);
+    $('player-link').value = url.href;
+    $('player-note').textContent = note;
+    $('copy-link').disabled = false;
+    $('player-apps').replaceChildren(
+      ...apps.map(({ label, href, download }) => {
+        const app = element('a', 'primary', label);
+        app.href = href;
+        if (download) app.download = '';
+        return app;
+      }),
+    );
   } catch (error) {
-    toast(error.message);
-  } finally {
-    button.disabled = false;
+    if (state.playing !== movie) return;
+    $('player-note').textContent = '';
+    $('player-error').textContent = error.message;
   }
+}
+async function copyLink() {
+  const field = $('player-link');
+  let copied = false;
+  // The clipboard API needs HTTPS, and LAN sharing uses plain HTTP.
+  if (window.isSecureContext && navigator.clipboard)
+    copied = await navigator.clipboard.writeText(field.value).then(
+      () => true,
+      () => false,
+    );
+  if (!copied) {
+    field.focus();
+    field.setSelectionRange(0, field.value.length);
+    copied = document.execCommand('copy');
+  }
+  $('copy-link').textContent = copied ? 'Copied ✓' : 'Copy link';
+  $('player-error').textContent = copied ? '' : 'Press and hold the link to copy it.';
 }
 function preview(item) {
   $('preview-name').textContent = item.name;
@@ -814,17 +960,23 @@ for (const button of $('views').children)
     renderViews();
   });
 $('movie-search').addEventListener('input', () => renderMovies());
-$('movie-folder').addEventListener('change', () => renderMovies());
+window.addEventListener('popstate', (event) => {
+  state.path = event.state?.path || [];
+  renderMovies();
+});
 $('movie-sort').addEventListener('change', () => renderMovies());
 $('movies-more').addEventListener('click', () => {
-  $('movies').append(
-    ...state.found.slice(state.shown, state.shown + PAGE).map((movie) => movieCard(movie)),
-  );
+  $('movies').append(...state.found.slice(state.shown, state.shown + PAGE).map(entryCard));
   state.shown += PAGE;
   $('movies-more').hidden = state.found.length <= state.shown;
   renderButtons();
 });
-$('open-external').addEventListener('click', openExternal);
+$('open-external').addEventListener('click', () => state.watching && openPlayer(state.watching));
+$('copy-link').addEventListener('click', copyLink);
+$('close-player').addEventListener('click', () => $('player').close());
+$('player').addEventListener('close', () => {
+  state.playing = null;
+});
 $('close-preview').addEventListener('click', () => $('preview').close());
 $('preview').addEventListener('close', stopPreview);
 $('confirm-cancel').addEventListener('click', () => $('confirm').close());

@@ -15,11 +15,11 @@ PIN validation issues HMAC-SHA256 signed, HTTP-only, SameSite=Strict cookies wit
 
 The receiver has a restrictive CSP, no-referrer policy, no-store responses, MIME sniffing protection, origin checks on POST, and host validation. Public file listings omit source paths. Cloudflare client-IP headers are trusted only for loopback tunnel requests using the advertised hostname.
 
-**Open in VLC** creates a signed link that needs no cookie, because media players cannot sign in. It opens one movie, expires after 12 hours, is signed separately from session cookies, and stops working when the receiver locks its session or the server stops. Anyone who obtains the link can play that movie until then.
+**Play in app** creates a signed link that needs no cookie, because media players cannot sign in. It opens one movie, expires after 12 hours, is signed separately from session cookies, and stops working when the receiver locks its session or the server stops. Anyone who obtains the link can play that movie until then.
 
 ## Filesystem behavior
 
-Everything with a video extension inside a chosen movie folder is available to unlocked receivers, including files added later. Choose folders accordingly.
+Everything with a video extension inside a chosen movie folder, or inside a folder shared through Add files, is available to unlocked receivers, including files added later. Choose folders accordingly.
 
 Source paths are canonicalized by host actions; HTTP clients select opaque IDs rather than paths. Directory enumeration skips links and checked opens reject link replacements. Single-file metadata changes cause a conflict. Streaming uses bounded buffers. Deletion requires host opt-in, full transfer coverage, and a receiver saved-file receipt, followed by source checks. These checks are defensive, not filesystem isolation from a malicious local administrator or a guarantee against concurrent local modification. Keep shared sources stable, especially when deletion is armed.
 

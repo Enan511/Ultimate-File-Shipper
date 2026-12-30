@@ -44,6 +44,7 @@ export interface LibraryFolder {
   name: string;
   path: string;
   available: boolean;
+  saved: boolean;
   movies: number;
   size: number;
 }

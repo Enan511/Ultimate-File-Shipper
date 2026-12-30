@@ -1,6 +1,6 @@
 [package]
 name = "ultimate-file-shipper"
-version = "0.2.0"
+version = "0.2.2"
 description = "Private, zero-staging desktop file sharing"
 edition = "2021"
 rust-version = "1.99"

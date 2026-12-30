@@ -83,13 +83,13 @@
               placeholder="Search movies"
               aria-label="Search movies"
               autocomplete="off"
-            /><select id="movie-folder" aria-label="Folder"></select
-            ><select id="movie-sort" aria-label="Sort movies">
+            /><select id="movie-sort" aria-label="Sort movies">
               <option value="name">Name</option>
               <option value="new">Newest first</option>
               <option value="size">Largest first</option>
             </select>
           </div>
+          <nav id="movie-path" class="movie-path" aria-label="Folder" hidden></nav>
           <div id="movies" class="files"></div>
           <button type="button" id="movies-more" class="subtle more" hidden>Show more</button>
         </div>
@@ -128,7 +128,41 @@
       <div id="preview-content"></div>
       <div id="external" class="external" hidden>
         <p id="external-text"></p>
-        <button type="button" id="open-external" class="subtle">Open in VLC ↗</button>
+        <button type="button" id="open-external" class="subtle">Play in another app ↗</button>
+      </div>
+    </dialog>
+    <dialog id="player" aria-labelledby="player-title">
+      <div class="preview-head">
+        <h2 id="player-title">Play in another app</h2>
+        <button
+          type="button"
+          id="close-player"
+          class="icon-button"
+          aria-label="Close player options"
+        >
+          ✕
+        </button>
+      </div>
+      <div class="player-content">
+        <p id="player-movie" class="player-movie"></p>
+        <div id="player-apps" class="player-apps"></div>
+        <p id="player-note"></p>
+        <label for="player-link">Movie link</label>
+        <div class="player-copy">
+          <input id="player-link" type="text" readonly /><button
+            type="button"
+            id="copy-link"
+            class="subtle"
+          >
+            Copy link
+          </button>
+        </div>
+        <p>
+          Paste it into any player that opens network links. In VLC, that is Open Network Stream.
+          The link needs no PIN, so only share it with people you trust. It stops working after 12
+          hours, or when you lock this session or the host stops the server.
+        </p>
+        <p id="player-error" class="error" role="alert"></p>
       </div>
     </dialog>
     <dialog id="confirm">

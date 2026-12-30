@@ -344,7 +344,10 @@ async fn list_files(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     current_peer(&manager, &headers).await?;
     let state = manager.state.read().await;
-    let items: Vec<_> = state.items.iter().filter(|item| !state.deleting.contains(&item.id)).map(|item| json!({ "id": item.id, "name": item.name, "size": item.size, "isDirectory": item.is_directory, "fileCount": item.file_count, "mime": item.mime, "deleteAfter": item.delete_after })).collect();
+    let items: Vec<_> = state.items.iter().filter(|item| !state.deleting.contains(&item.id)).map(|item| {
+        let library = state.library.roots.iter().find(|root| item.is_directory && root.path == item.source_path).map(|root| root.id);
+        json!({ "id": item.id, "name": item.name, "size": item.size, "isDirectory": item.is_directory, "fileCount": item.file_count, "mime": item.mime, "deleteAfter": item.delete_after, "library": library })
+    }).collect();
     Ok(Json(json!({ "items": items })))
 }
 

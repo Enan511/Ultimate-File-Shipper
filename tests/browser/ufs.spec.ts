@@ -32,6 +32,8 @@ test('dashboard navigation, settings, and keyboard file entry', async ({ page })
   await page.screenshot({ path: 'artifacts/settings-preview.png', fullPage: true });
   await page.keyboard.press('Control+k');
   await expect(page.getByRole('dialog')).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Movie folders/ })).toBeVisible();
+  await page.screenshot({ path: 'artifacts/add-preview.png' });
   await page
     .getByRole('textbox', { name: 'ORIGINAL FILE OR FOLDER PATHS' })
     .fill('C:\\My Files\\original.txt');
@@ -188,6 +190,47 @@ test.describe('one tap, one transfer', () => {
     }
   });
 
+  for (const [device, userAgent, targets] of [
+    [
+      'Android',
+      'Mozilla/5.0 (Linux; Android 15; Pixel 9) Chrome/140 Mobile Safari/537.36',
+      {
+        'Open in video player':
+          /^intent:\/\/127\.0\.0\.1:18941\/api\/play\/[^#;]+\/Sunrise%20%282020%29\.webm#Intent;.*scheme=http;type=video\/\*;/,
+      },
+    ],
+    [
+      'iPhone',
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) Version/19.0 Mobile Safari/604.1',
+      {
+        'Open in VLC': /^vlc-x-callback:\/\/x-callback-url\/stream\?url=http%3A%2F%2F127/,
+        'Open in Infuse': /^infuse:\/\/x-callback-url\/play\?url=http%3A%2F%2F127/,
+      },
+    ],
+  ] as const)
+    test(`${device} hands a movie to an installed player`, async ({ browser }) => {
+      const context = await browser.newContext({
+        viewport: { width: 390, height: 844 },
+        storageState: session,
+        userAgent,
+      });
+      const page = await context.newPage();
+      await page.addInitScript(() => {
+        // Phones open LAN links over HTTP, where the clipboard API does not exist.
+        Object.defineProperty(window, 'isSecureContext', { value: false });
+      });
+      await page.goto(host);
+      await page.getByRole('searchbox', { name: 'Search movies' }).fill('sunrise');
+      await page.getByRole('button', { name: 'Play Sunrise (2020) in another app' }).click();
+      const player = page.getByRole('dialog', { name: 'Play in another app' });
+      for (const [name, href] of Object.entries(targets))
+        await expect(player.getByRole('link', { name })).toHaveAttribute('href', href);
+      await player.getByRole('button', { name: 'Copy link' }).click();
+      await expect(player.getByRole('button', { name: 'Copied' })).toBeVisible();
+      await page.screenshot({ path: `artifacts/receiver-player-${device}.png` });
+      await context.close();
+    });
+
   test('movies can be searched, streamed, sought and downloaded', async ({ browser }) => {
     const context = await browser.newContext({
       viewport: { width: 390, height: 844 },
@@ -201,22 +244,27 @@ test.describe('one tap, one transfer', () => {
     });
     await page.goto(host);
     const cards = page.locator('#movies .movie');
-    await expect(cards).toHaveCount(60);
     await expect(page.locator('#file-summary')).toContainText('74 movies');
+    // Folders open one at a time, and the back button goes up again.
+    await expect(cards).toHaveCount(0);
+    await page.getByRole('button', { name: 'Open Series, 70 videos' }).click();
+    await expect(cards).toHaveCount(60);
     await page.getByRole('button', { name: 'Show more' }).click();
-    await expect(cards).toHaveCount(74);
-    await page.getByLabel('Folder', { exact: true }).selectOption({ label: 'Movies' });
-    await expect(cards.locator('h2')).toHaveText([
-      'Harbor 2',
-      'Harbor 10',
-      'Old Tape',
-      'Sunrise (2020)',
-    ]);
+    await expect(cards).toHaveCount(70);
+    await expect(cards.nth(9).locator('h2')).toHaveText('Episode 10');
+    await page.goBack();
+    await page.getByRole('button', { name: 'Open Movies, 4 videos' }).click();
+    await expect(cards.locator('h2')).toHaveText(['Old Tape', 'Sunrise (2020)']);
+    await page.screenshot({ path: 'artifacts/receiver-folders.png', fullPage: true });
+    await page.getByRole('button', { name: 'Open Trilogy, 2 videos' }).click();
+    await expect(cards.locator('h2')).toHaveText(['Harbor 2', 'Harbor 10']);
+    await expect(page.locator('#movie-path')).toHaveText('All folders›Movies›Trilogy');
     await expect(cards.first()).toContainText('Movies › Trilogy');
     await page.screenshot({ path: 'artifacts/receiver-movies.png', fullPage: true });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
     );
+    await page.locator('#movie-path').getByRole('button', { name: 'All folders' }).click();
     await page.getByRole('searchbox', { name: 'Search movies' }).fill('sun 2020');
     await expect(cards).toHaveCount(1);
     await page.getByRole('button', { name: 'Stream Sunrise (2020)' }).click();
@@ -232,17 +280,27 @@ test.describe('one tap, one transfer', () => {
     await expect
       .poll(() => video.evaluate((node: HTMLVideoElement) => node.currentTime))
       .toBeGreaterThan(15.5);
-    await expect(page.getByRole('button', { name: 'Open in VLC' })).toBeVisible();
     await page.screenshot({ path: 'artifacts/receiver-stream.png' });
+    await page.getByRole('button', { name: 'Play in another app' }).click();
+    const player = page.getByRole('dialog', { name: 'Play in another app' });
     const playlist = page.waitForEvent('download');
-    await page.getByRole('button', { name: 'Open in VLC' }).click();
+    await player.getByRole('link', { name: 'Open in video player' }).click();
     const list = await readFile((await (await playlist).path())!, 'utf8');
-    const link = list.split('\n').find((line) => line.startsWith('http'))!;
+    const link = await player.getByLabel('Movie link').inputValue();
+    expect(list.split('\n')).toContain(link);
     // A media player has no cookies.
-    const player = await fetch(link, { headers: { Range: 'bytes=0-3' } });
-    expect(player.status).toBe(206);
-    expect(Buffer.from(await player.arrayBuffer()).toString('hex')).toBe('1a45dfa3');
+    const response = await fetch(link, { headers: { Range: 'bytes=0-3' } });
+    expect(response.status).toBe(206);
+    expect(Buffer.from(await response.arrayBuffer()).toString('hex')).toBe('1a45dfa3');
+    await player.getByRole('button', { name: 'Copy link' }).click();
+    await expect(player.getByRole('button', { name: 'Copied' })).toBeVisible();
+    await player.getByRole('button', { name: 'Close player options' }).click();
     await page.getByRole('button', { name: 'Close preview' }).click();
+    const search = page.getByRole('searchbox', { name: 'Search movies' });
+    await search.fill('');
+    await search.press('ControlOrMeta+v');
+    await expect(search).toHaveValue(link);
+    await search.fill('sun 2020');
     const event = page.waitForEvent('download');
     await page.getByRole('button', { name: 'Download Sunrise (2020)' }).click();
     const download = await event;
@@ -252,7 +310,9 @@ test.describe('one tap, one transfer', () => {
     );
     await page.getByRole('searchbox', { name: 'Search movies' }).fill('old tape');
     await page.getByRole('button', { name: 'Stream Old Tape' }).click();
-    await expect(page.locator('.preview-error')).toContainText('Open it in VLC or download it');
+    await expect(page.locator('.preview-error')).toContainText(
+      'Play it in another app or download it',
+    );
     expect(errors).toEqual([]);
     await context.close();
   });

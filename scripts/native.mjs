@@ -1,6 +1,6 @@
 import { spawn, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, readdir, copyFile } from 'node:fs/promises';
+import { cp, mkdir, readdir, copyFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -68,6 +68,25 @@ child.on('exit', async (code) => {
         console.log(`Installer: ${join(output, file)}`);
       }
     }
+    await refreshCurrent(targetDir, output);
   }
   process.exitCode = code ?? 1;
 });
+
+// A shortcut to this folder always opens the newest build.
+async function refreshCurrent(targetDir, output) {
+  const current = join(output, 'current');
+  try {
+    await mkdir(current, { recursive: true });
+    for (const file of ['cloudflared.exe', 'WebView2Loader.dll', 'ultimate-file-shipper.exe'])
+      await copyFile(join(targetDir, 'release', file), join(current, file)).catch((error) => {
+        // MSVC builds link the WebView2 loader statically.
+        if (error.code !== 'ENOENT' || file !== 'WebView2Loader.dll') throw error;
+      });
+    await copyFile(join(root, 'THIRD_PARTY_NOTICES.md'), join(current, 'THIRD_PARTY_NOTICES.md'));
+    await cp(join(root, 'assets/licenses'), join(current, 'licenses'), { recursive: true });
+    console.log(`Run without installing: ${join(current, 'ultimate-file-shipper.exe')}`);
+  } catch (error) {
+    console.warn(`Could not update ${current}. Quit the app and build again. ${error.message}`);
+  }
+}

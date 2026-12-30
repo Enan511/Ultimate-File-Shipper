@@ -43,7 +43,7 @@ Network, PIN, and expiry settings require stopping the server. Desktop preferenc
 npm run desktop:build
 ```
 
-The Windows NSIS installer is copied to `artifacts/`. It contains the desktop executable, embedded receiver assets, app icons, and the verified tunnel sidecar. No code-signing certificate is configured; signing is a separate distribution step with your own certificate.
+The Windows NSIS installer is copied to `artifacts/`, and `artifacts/current/` receives a copy that runs without installing. It contains the desktop executable, embedded receiver assets, app icons, and the verified tunnel sidecar. No code-signing certificate is configured; signing is a separate distribution step with your own certificate.
 
 To regenerate the committed icon set from the supplied JPG:
 
@@ -139,7 +139,7 @@ The Rust suite exercises signed-token tampering, PIN limits, protected endpoints
 
 Browser tests start the real headless Rust engine with synthetic temporary fixtures. They exercise desktop navigation/dialogs, mobile PIN entry, media preview, native file/ZIP downloads, live progress, fragment-only smart PIN links, and HTTP resume. Screenshots are written to `artifacts/`.
 
-An optional `npm run test:native` smoke test drives the actual built Windows app via a temporary local WebView2 debugging port. It uses owned synthetic files, tests LAN sharing and receipt-gated fixture deletion, starts a public HTTPS tunnel for a synthetic image, and restores preferences and removes shares afterward. Run it after `npm run desktop:build`; set `UFS_SMOKE_GLOBAL=0` to skip the external tunnel check. It requires a fresh app instance with no running session or existing shares.
+An optional `npm run test:native` smoke test drives the actual built Windows app via a temporary local WebView2 debugging port. It uses owned synthetic files, tests LAN sharing and receipt-gated fixture deletion, starts a public HTTPS tunnel for a synthetic image, and restores preferences and removes shares afterward. Run it after `npm run desktop:build`; set `UFS_SMOKE_GLOBAL=0` to skip the external tunnel check. It uses its own settings folder (`UFS_CONFIG_DIR`) and browser profile, so an app that is in use is not affected.
 
 A headless engine is also available for diagnostics:
 

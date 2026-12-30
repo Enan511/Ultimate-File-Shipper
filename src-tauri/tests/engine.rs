@@ -907,3 +907,73 @@ async fn seeking_through_a_movie_is_one_viewing_that_ends_normally() {
         ("completed", 8, true)
     );
 }
+
+#[tokio::test]
+async fn a_folder_shared_as_a_zip_can_also_be_browsed_until_it_is_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings = dir.path().join("config/settings.json");
+    let (_, _, files) = setup().await;
+    let manager = Manager::new(Some(settings.clone()));
+    {
+        let mut state = manager.state.write().await;
+        state.security = Some(Security::new("4821"));
+        state.server.online = true;
+        state.server.url = Some("http://127.0.0.1:8080".into());
+    }
+    let router = server::router(manager.clone());
+    let folder = files.path().join("Shows");
+    std::fs::create_dir_all(folder.join("Season 1")).unwrap();
+    std::fs::write(folder.join("Season 1/Episode 1.mkv"), b"episode").unwrap();
+    std::fs::write(folder.join("cover.jpg"), b"cover").unwrap();
+    let plain = files.path().join("Papers");
+    std::fs::create_dir(&plain).unwrap();
+    std::fs::write(plain.join("letter.txt"), b"hello").unwrap();
+    let added = manager
+        .add_paths(vec![
+            folder.to_string_lossy().into_owned(),
+            plain.to_string_lossy().into_owned(),
+        ])
+        .await
+        .unwrap();
+    let cookie = login(&router).await;
+    let list = body_json(get(&router, "/api/files", Some(&cookie), None).await).await;
+    let library = body_json(get(&router, "/api/library", Some(&cookie), None).await).await;
+    assert_eq!(library["roots"].as_array().unwrap().len(), 1);
+    assert_eq!(list["items"][0]["library"], library["roots"][0]["id"]);
+    assert!(list["items"][1]["library"].is_null());
+    let episode = find(&library, "Episode 1.mkv");
+    let uri = format!("/api/preview/{}", episode["id"].as_str().unwrap());
+    let played = get(&router, &uri, Some(&cookie), None).await;
+    assert_eq!(bytes(played).await.as_ref(), b"episode");
+    // Only a folder the host chose to remember is written to disk.
+    assert!(Manager::new(Some(settings.clone()))
+        .snapshot()
+        .await
+        .library
+        .roots
+        .is_empty());
+    manager.remove_item(added[0].id).await.unwrap();
+    let gone = get(&router, &uri, Some(&cookie), None).await;
+    assert_eq!(gone.status(), StatusCode::NOT_FOUND);
+    manager
+        .add_paths(vec![folder.to_string_lossy().into_owned()])
+        .await
+        .unwrap();
+    manager
+        .add_library_folders(vec![folder.to_string_lossy().into_owned()])
+        .await
+        .unwrap();
+    assert_eq!(
+        Manager::new(Some(settings))
+            .snapshot()
+            .await
+            .library
+            .roots
+            .len(),
+        1
+    );
+    let id = manager.state.read().await.items.last().unwrap().id;
+    manager.remove_item(id).await.unwrap();
+    let kept = get(&router, &uri, Some(&cookie), None).await;
+    assert_eq!(kept.status(), StatusCode::OK);
+}

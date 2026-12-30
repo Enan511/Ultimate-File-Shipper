@@ -662,6 +662,113 @@ dialog::backdrop {
 .external button {
   flex-shrink: 0;
 }
+.movie-path {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 18px;
+  font-size: 13px;
+  color: #6e788a;
+}
+.movie-path button {
+  background: none;
+  border: 0;
+  padding: 10px 0;
+  color: #00f59b;
+  font-size: 13px;
+}
+.movie-path i {
+  font-style: normal;
+}
+.movie-path span {
+  color: #edf1f6;
+  overflow-wrap: anywhere;
+}
+.folder-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 22px;
+  text-align: left;
+  color: #edf1f6;
+  background: linear-gradient(120deg, #151b25, #10151d);
+  border: 1px solid #ffffff0c;
+  border-radius: 14px;
+}
+.folder-card:hover {
+  border-color: #00f59b40;
+}
+.folder-card .file-icon {
+  flex-shrink: 0;
+  background: #deb86b1a;
+  color: #deb86b;
+}
+.folder-card strong {
+  display: block;
+  margin-bottom: 7px;
+  font-size: 14px;
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.folder-card .file-info > span {
+  font-size: 11px;
+  color: #758195;
+}
+.folder-open {
+  font-size: 22px;
+  color: #8792a4;
+}
+.movie .file-buttons {
+  flex-wrap: wrap;
+}
+.movie .file-buttons .subtle {
+  padding-inline: 12px;
+}
+#player {
+  max-width: min(520px, 94vw);
+}
+.player-content {
+  padding: 20px;
+}
+.player-content p {
+  font-size: 12px;
+  line-height: 1.7;
+  color: #9ca7b8;
+}
+.player-content .player-movie {
+  margin-top: 0;
+  font-size: 14px;
+  color: #edf1f6;
+  overflow-wrap: anywhere;
+}
+.player-content label {
+  display: block;
+  margin: 22px 0 8px;
+  font-size: 12px;
+  color: #9ca7b8;
+}
+.player-apps,
+.player-copy {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.player-apps a {
+  flex: 1;
+  white-space: nowrap;
+}
+.player-copy input {
+  flex: 1;
+  min-width: 0;
+  padding: 12px;
+  background: #0b0e14;
+  border: 1px solid #2a303e;
+  border-radius: 8px;
+  color: #edf1f6;
+  font-size: 16px;
+}
 @media (max-width: 650px) {
   .movie-tools {
     flex-wrap: wrap;

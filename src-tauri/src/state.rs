@@ -661,6 +661,22 @@ impl Manager {
                 added.push(item);
             }
         }
+        // A shared folder with videos can be opened by receivers, not only downloaded whole.
+        let mut browsable = false;
+        for item in added.iter().filter(|item| item.video_count > 0) {
+            let root = LibraryRoot::shared(item.source_path.clone());
+            if state.library.roots.len() < library::MAX_ROOTS
+                && !state.library.roots.iter().any(|old| old.id == root.id)
+            {
+                state.library.roots.push(root);
+                state.library.version += 1;
+                browsable = true;
+            }
+        }
+        drop(state);
+        if browsable {
+            self.scan_library(None).await?;
+        }
         Ok(added)
     }
 
@@ -682,8 +698,9 @@ impl Manager {
             let mut state = self.state.write().await;
             let mut roots = state.library.roots.clone();
             for root in added {
-                if !roots.iter().any(|old| old.id == root.id) {
-                    roots.push(root);
+                match roots.iter_mut().find(|old| old.id == root.id) {
+                    Some(old) => old.saved = true,
+                    None => roots.push(root),
                 }
             }
             if roots.len() > library::MAX_ROOTS {
@@ -698,6 +715,29 @@ impl Manager {
         self.scan_library(None).await
     }
 
+    /// Like removing a share, this revokes active responses immediately.
+    fn drop_root(state: &mut AppState, id: Uuid) {
+        state.library.roots.retain(|root| root.id != id);
+        let before = state.library.movies.clone();
+        state.library.movies = Arc::new(
+            before
+                .iter()
+                .filter(|(_, movie)| movie.root != id)
+                .map(|(id, movie)| (*id, movie.clone()))
+                .collect(),
+        );
+        state.library.version += 1;
+        for transfer in &state.transfers {
+            if transfer
+                .item_ids
+                .iter()
+                .any(|item| before.get(item).is_some_and(|movie| movie.root == id))
+            {
+                transfer.cancel.cancel();
+            }
+        }
+    }
+
     pub async fn remove_library_folder(&self, id: Uuid) -> Result<()> {
         {
             let mut state = self.state.write().await;
@@ -706,26 +746,7 @@ impl Manager {
             if let Some(path) = &self.library_path {
                 library::save(path, &roots)?;
             }
-            state.library.roots = roots;
-            let before = state.library.movies.clone();
-            state.library.movies = Arc::new(
-                before
-                    .iter()
-                    .filter(|(_, movie)| movie.root != id)
-                    .map(|(id, movie)| (*id, movie.clone()))
-                    .collect(),
-            );
-            state.library.version += 1;
-            // Like removing a share, this revokes active responses immediately.
-            for transfer in &state.transfers {
-                if transfer
-                    .item_ids
-                    .iter()
-                    .any(|item| before.get(item).is_some_and(|movie| movie.root == id))
-                {
-                    transfer.cancel.cancel();
-                }
-            }
+            Self::drop_root(&mut state, id);
         }
         // A file inside two chosen folders is still shared through the other one.
         self.scan_library(None).await
@@ -739,6 +760,19 @@ impl Manager {
             let recent = |at: Instant| max_age.is_some_and(|age| at.elapsed() < age);
             if state.library.scanned.is_some_and(recent) {
                 return Ok(());
+            }
+            // A share that was deleted after its download takes its folder along.
+            let gone: Vec<_> = state
+                .library
+                .roots
+                .iter()
+                .filter(|root| {
+                    !root.saved && !state.items.iter().any(|item| item.source_path == root.path)
+                })
+                .map(|root| root.id)
+                .collect();
+            for root in gone {
+                Self::drop_root(&mut state, root);
             }
             state.library.scanning = true;
             state.library.roots.clone()
@@ -768,12 +802,30 @@ impl Manager {
         if state.deleting.contains(&id) {
             bail!("This source is being deleted after a confirmed download.");
         }
+        let path = state
+            .items
+            .iter()
+            .find(|item| item.id == id)
+            .map(|item| item.source_path.clone());
         state.items.retain(|item| item.id != id);
+        let root = state
+            .library
+            .roots
+            .iter()
+            .find(|root| !root.saved && Some(&root.path) == path.as_ref())
+            .map(|root| root.id);
+        if let Some(root) = root {
+            Self::drop_root(&mut state, root);
+        }
         // Removing a share revokes active responses for that item immediately.
         for transfer in &state.transfers {
             if transfer.item_ids.contains(&id) {
                 transfer.cancel.cancel();
             }
+        }
+        drop(state);
+        if root.is_some() {
+            self.scan_library(None).await?;
         }
         Ok(())
     }

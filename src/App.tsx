@@ -92,6 +92,21 @@ export default function App() {
     },
     [notify],
   );
+  const addLibrary = useCallback(
+    async (paths: string[]) => {
+      const success = await run(
+        'add_library_folders',
+        { paths },
+        'Movie folders updated. Every movie inside is ready to browse.',
+      );
+      if (success) {
+        setAdding(false);
+        setPage('movies');
+      }
+      return success;
+    },
+    [run],
+  );
   const addPaths = useCallback(
     async (paths: string[]) => {
       if (!paths.length) return false;
@@ -148,16 +163,11 @@ export default function App() {
     try {
       const { open } = await import('@tauri-apps/plugin-dialog');
       const paths = await open({ directory: true, multiple: true, title: 'Choose movie folders' });
-      if (paths)
-        await run(
-          'add_library_folders',
-          { paths: Array.isArray(paths) ? paths : [paths] },
-          'Movie folders updated. Originals stay in place.',
-        );
+      if (paths) await addLibrary(Array.isArray(paths) ? paths : [paths]);
     } catch (error) {
       notify(String(error), true);
     }
-  }, [run, notify]);
+  }, [addLibrary, notify]);
 
   useEffect(() => {
     if (!desktop) return;
@@ -407,7 +417,7 @@ export default function App() {
               <ArrowUpRight size={13} />
             </button>
             <div className="sidebar-version">
-              Ultimate File Shipper <span>v0.2</span>
+              Ultimate File Shipper <span>v0.2.2</span>
             </div>
           </div>
         </aside>
@@ -456,6 +466,11 @@ export default function App() {
                     day: 'numeric',
                   }).format(new Date())}
                 </span>
+                {page === 'dashboard' && (
+                  <button className="button" onClick={() => void pickLibrary()} disabled={!!busy}>
+                    <Film size={16} /> Add movie folders
+                  </button>
+                )}
                 {page === 'dashboard' && (
                   <button
                     className="button primary"
@@ -561,6 +576,7 @@ export default function App() {
                     online={server.online && !!server.url}
                     busy={busy}
                     onPick={() => void pickLibrary()}
+                    onKeep={(path) => void addLibrary([path])}
                     onRefresh={() => void run('scan_library', undefined, 'Movie list refreshed.')}
                     onRemove={(id) =>
                       void run(
@@ -635,6 +651,15 @@ export default function App() {
               their original locations.
             </p>
             <div className="add-options">
+              <button className="movie-option" onClick={() => void pickLibrary()} disabled={!!busy}>
+                <Film size={23} />
+                <strong>Movie folders</strong>
+                <span>
+                  Pick a folder once. Every movie inside can be watched or downloaded, now and after
+                  a restart.
+                </span>
+                <ArrowUpRight size={15} />
+              </button>
               <button onClick={() => pick(false)} disabled={!!busy}>
                 <FilePlus2 size={23} />
                 <strong>Choose files</strong>
@@ -644,7 +669,7 @@ export default function App() {
               <button onClick={() => pick(true)} disabled={!!busy}>
                 <FolderPlus size={23} />
                 <strong>Choose folders</strong>
-                <span>ZIP streams, made on the fly</span>
+                <span>One ZIP. Videos inside can also be streamed</span>
                 <ArrowUpRight size={15} />
               </button>
             </div>
