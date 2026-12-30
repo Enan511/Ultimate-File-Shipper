@@ -65,6 +65,42 @@ async fn set_delete_after(
 }
 
 #[tauri::command]
+async fn add_library_folders(
+    paths: Vec<String>,
+    state: tauri::State<'_, DesktopState>,
+) -> CommandResult<Snapshot> {
+    state
+        .manager
+        .add_library_folders(paths)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(state.manager.snapshot().await)
+}
+
+#[tauri::command]
+async fn remove_library_folder(
+    id: Uuid,
+    state: tauri::State<'_, DesktopState>,
+) -> CommandResult<Snapshot> {
+    state
+        .manager
+        .remove_library_folder(id)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(state.manager.snapshot().await)
+}
+
+#[tauri::command]
+async fn scan_library(state: tauri::State<'_, DesktopState>) -> CommandResult<Snapshot> {
+    state
+        .manager
+        .scan_library(None)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(state.manager.snapshot().await)
+}
+
+#[tauri::command]
 async fn update_settings(
     settings: Settings,
     state: tauri::State<'_, DesktopState>,
@@ -150,6 +186,12 @@ fn quit(app: &AppHandle) {
 }
 
 fn background_tasks(app: AppHandle, manager: Manager) {
+    let library = manager.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = library.scan_library(None).await {
+            tracing::error!(%error, "movie library scan failed");
+        }
+    });
     let emitter = app.clone();
     let snapshots = manager.clone();
     tauri::async_runtime::spawn(async move {
@@ -335,6 +377,9 @@ pub fn run() {
             add_paths,
             remove_item,
             set_delete_after,
+            add_library_folders,
+            remove_library_folder,
+            scan_library,
             update_settings,
             start_server,
             stop_server,

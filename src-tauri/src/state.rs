@@ -1,6 +1,7 @@
 use crate::{
     auth::{self, Security},
     files::{self, SharedItem, SourceStamp},
+    library::{self, Library, LibraryRoot, LibraryView},
 };
 use anyhow::{bail, Context, Result};
 use rand::Rng;
@@ -178,8 +179,16 @@ pub struct Peer {
     pub device: String,
     pub last_seen: Instant,
     pub expires: u64,
+    /// Media-player links keep working until then, even once the page signs out by age.
+    pub links_until: u64,
     pub limiter: Arc<ClientLimiter>,
     pub slots: Arc<Semaphore>,
+}
+
+impl Peer {
+    pub fn alive(&self) -> bool {
+        self.expires.max(self.links_until) > auth::unix_now()
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -345,6 +354,7 @@ impl Transfer {
             && self.request == other.request
             && self.peer_id == other.peer_id
             && self.archive == other.archive
+            && self.preview == other.preview
             && self.item_ids == other.item_ids
             && self.total == other.total
             && self.coverage.first().map(|c| &c.etag) == other.coverage.first().map(|c| &c.etag)
@@ -441,6 +451,7 @@ pub struct AppState {
     pub settings: Settings,
     pub server: ServerInfo,
     pub items: Vec<SharedItem>,
+    pub library: Library,
     pub security: Option<Security>,
     pub peers: HashMap<Uuid, Peer>,
     pub transfers: VecDeque<Arc<Transfer>>,
@@ -448,6 +459,16 @@ pub struct AppState {
     pub coverage: HashMap<(Uuid, Uuid, String), Vec<(u64, u64)>>,
     pub started: Option<Instant>,
     pub session_cancel: CancellationToken,
+}
+
+impl AppState {
+    /// Finds a manually shared item or a library movie by its opaque id.
+    pub fn item(&self, id: Uuid) -> Option<&SharedItem> {
+        self.items
+            .iter()
+            .find(|item| item.id == id && !self.deleting.contains(&id))
+            .or_else(|| self.library.movies.get(&id).map(|movie| &movie.item))
+    }
 }
 
 pub struct ServerControl {
@@ -466,6 +487,8 @@ pub struct Manager {
     pub archive_slots: Arc<Semaphore>,
     bandwidth: Arc<StdMutex<VecDeque<(Instant, u64)>>>,
     settings_path: Option<PathBuf>,
+    library_path: Option<PathBuf>,
+    library_scan: Arc<Mutex<()>>,
 }
 
 #[derive(Clone, Serialize)]
@@ -474,6 +497,7 @@ pub struct Snapshot {
     pub settings: Settings,
     pub server: ServerInfo,
     pub items: Vec<SharedItem>,
+    pub library: LibraryView,
     pub interfaces: Vec<NetworkInterface>,
     pub peers: Vec<PeerView>,
     pub transfers: Vec<TransferView>,
@@ -490,12 +514,16 @@ impl Manager {
             .and_then(|data| serde_json::from_slice::<Settings>(&data).ok())
             .filter(|settings| settings.validate().is_ok())
             .unwrap_or_default();
+        let library_path = settings_path
+            .as_ref()
+            .map(|path| path.with_file_name("library.json"));
         let (events, _) = broadcast::channel(128);
         Self {
             state: Arc::new(RwLock::new(AppState {
                 settings,
                 server: ServerInfo::default(),
                 items: Vec::new(),
+                library: Library::load(library_path.as_deref()),
                 security: None,
                 peers: HashMap::new(),
                 transfers: VecDeque::new(),
@@ -511,6 +539,8 @@ impl Manager {
             archive_slots: Arc::new(Semaphore::new(2)),
             bandwidth: Arc::new(StdMutex::new(VecDeque::from([(Instant::now(), 0)]))),
             settings_path,
+            library_path,
+            library_scan: Arc::new(Mutex::new(())),
         }
     }
 
@@ -566,6 +596,7 @@ impl Manager {
             settings: state.settings.clone(),
             server: state.server.clone(),
             items: state.items.clone(),
+            library: state.library.view(),
             interfaces,
             peers,
             total_bytes,
@@ -633,6 +664,105 @@ impl Manager {
         Ok(added)
     }
 
+    pub async fn add_library_folders(&self, paths: Vec<String>) -> Result<()> {
+        if paths.is_empty() || paths.len() > library::MAX_ROOTS {
+            bail!(
+                "Add between 1 and {} folders at a time.",
+                library::MAX_ROOTS
+            );
+        }
+        let added = tokio::task::spawn_blocking(move || {
+            paths
+                .iter()
+                .map(|path| LibraryRoot::inspect(path))
+                .collect::<Result<Vec<_>>>()
+        })
+        .await??;
+        {
+            let mut state = self.state.write().await;
+            let mut roots = state.library.roots.clone();
+            for root in added {
+                if !roots.iter().any(|old| old.id == root.id) {
+                    roots.push(root);
+                }
+            }
+            if roots.len() > library::MAX_ROOTS {
+                bail!("The movie library can hold {} folders.", library::MAX_ROOTS);
+            }
+            if let Some(path) = &self.library_path {
+                library::save(path, &roots)?;
+            }
+            state.library.roots = roots;
+            state.library.version += 1;
+        }
+        self.scan_library(None).await
+    }
+
+    pub async fn remove_library_folder(&self, id: Uuid) -> Result<()> {
+        {
+            let mut state = self.state.write().await;
+            let mut roots = state.library.roots.clone();
+            roots.retain(|root| root.id != id);
+            if let Some(path) = &self.library_path {
+                library::save(path, &roots)?;
+            }
+            state.library.roots = roots;
+            let before = state.library.movies.clone();
+            state.library.movies = Arc::new(
+                before
+                    .iter()
+                    .filter(|(_, movie)| movie.root != id)
+                    .map(|(id, movie)| (*id, movie.clone()))
+                    .collect(),
+            );
+            state.library.version += 1;
+            // Like removing a share, this revokes active responses immediately.
+            for transfer in &state.transfers {
+                if transfer
+                    .item_ids
+                    .iter()
+                    .any(|item| before.get(item).is_some_and(|movie| movie.root == id))
+                {
+                    transfer.cancel.cancel();
+                }
+            }
+        }
+        // A file inside two chosen folders is still shared through the other one.
+        self.scan_library(None).await
+    }
+
+    /// Rescans the library folders. With an age, a recent enough scan is reused.
+    pub async fn scan_library(&self, max_age: Option<Duration>) -> Result<()> {
+        let _scan = self.library_scan.lock().await;
+        let roots = {
+            let mut state = self.state.write().await;
+            let recent = |at: Instant| max_age.is_some_and(|age| at.elapsed() < age);
+            if state.library.scanned.is_some_and(recent) {
+                return Ok(());
+            }
+            state.library.scanning = true;
+            state.library.roots.clone()
+        };
+        let result = tokio::task::spawn_blocking(move || library::scan(&roots)).await;
+        let mut state = self.state.write().await;
+        state.library.scanning = false;
+        state.library.scanned = Some(Instant::now());
+        let mut scan = result?;
+        for root in &mut state.library.roots {
+            if let Some(available) = scan.available.get(&root.id) {
+                root.available = *available;
+            }
+        }
+        // A folder may have been removed while the scan was running.
+        let roots: HashSet<_> = state.library.roots.iter().map(|root| root.id).collect();
+        scan.movies.retain(|_, movie| roots.contains(&movie.root));
+        if !library::same(&state.library.movies, &scan.movies) {
+            state.library.movies = Arc::new(scan.movies);
+            state.library.version += 1;
+        }
+        Ok(())
+    }
+
     pub async fn remove_item(&self, id: Uuid) -> Result<()> {
         let mut state = self.state.write().await;
         if state.deleting.contains(&id) {
@@ -682,12 +812,7 @@ impl Manager {
         restart: bool,
     ) -> Result<(Arc<Transfer>, u64)> {
         let mut state = self.state.write().await;
-        if !state.server.online
-            || transfer
-                .item_ids
-                .iter()
-                .any(|id| state.deleting.contains(id) || !state.items.iter().any(|i| i.id == *id))
-        {
+        if !state.server.online || transfer.item_ids.iter().any(|id| state.item(*id).is_none()) {
             bail!("This share is no longer available.");
         }
         if state
@@ -783,7 +908,9 @@ impl Manager {
                     delivery.live == 0 && delivery.epoch == epoch
                 };
                 if idle {
-                    manager.settle(&mut state, &transfer, 2);
+                    // Leaving a film early is a normal end, not a cancelled delivery.
+                    let status = if transfer.preview { 1 } else { 2 };
+                    manager.settle(&mut state, &transfer, status);
                 }
             });
             return;

@@ -1,6 +1,7 @@
 pub mod archive;
 pub mod auth;
 pub mod files;
+pub mod library;
 pub mod range;
 pub mod server;
 pub mod state;

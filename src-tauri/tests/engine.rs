@@ -644,3 +644,266 @@ async fn browser_handoffs_and_resumes_keep_one_transfer_but_real_cancels_show() 
     bytes(open(&router, &again, &cookie, None).await).await;
     assert_eq!(manager.state.read().await.transfers.len(), 2);
 }
+
+async fn get(
+    router: &Router,
+    uri: &str,
+    cookie: Option<&str>,
+    range: Option<&str>,
+) -> Response<Body> {
+    let mut builder = request(Method::GET, uri, cookie);
+    if let Some(range) = range {
+        builder = builder.header(header::RANGE, range);
+    }
+    router
+        .clone()
+        .oneshot(builder.body(Body::empty()).unwrap())
+        .await
+        .unwrap()
+}
+async fn post(router: &Router, uri: &str, cookie: Option<&str>) -> Response<Body> {
+    router
+        .clone()
+        .oneshot(
+            request(Method::POST, uri, cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+}
+async fn movies(manager: &Manager, dir: &TempDir) -> std::path::PathBuf {
+    let folder = dir.path().join("Movies");
+    std::fs::create_dir_all(folder.join("Trilogy/Part 2")).unwrap();
+    std::fs::write(folder.join("First Film.mp4"), b"0123456789").unwrap();
+    std::fs::write(folder.join("Trilogy/Part 2/Second Film.mkv"), b"abcdefghij").unwrap();
+    std::fs::write(folder.join("notes.txt"), b"private notes").unwrap();
+    manager
+        .add_library_folders(vec![folder.to_string_lossy().into_owned()])
+        .await
+        .unwrap();
+    folder
+}
+fn find<'a>(library: &'a Value, name: &str) -> &'a Value {
+    library["movies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|movie| movie["name"] == name)
+        .unwrap_or_else(|| panic!("{name} is missing"))
+}
+
+#[tokio::test]
+async fn library_folders_list_stream_and_download_only_their_movies() {
+    let (manager, router, dir) = setup().await;
+    let folder = movies(&manager, &dir).await;
+    let denied = get(&router, "/api/library", None, None).await;
+    assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+    let cookie = login(&router).await;
+    let text = bytes(get(&router, "/api/library", Some(&cookie), None).await).await;
+    let text = String::from_utf8(text.to_vec()).unwrap();
+    // JSON escapes backslashes, so compare a folder name that is only in the host's path.
+    let private = dir.path().file_name().unwrap().to_string_lossy();
+    assert!(!text.contains(&*private));
+    let library: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(library["movies"].as_array().unwrap().len(), 2);
+    assert_eq!(library["roots"][0]["name"], "Movies");
+    let film = find(&library, "Second Film.mkv");
+    assert_eq!(film["folder"], "Trilogy/Part 2");
+    let id = film["id"].as_str().unwrap();
+    for route in ["preview", "download"] {
+        let uri = format!("/api/{route}/{id}");
+        let denied = get(&router, &uri, None, None).await;
+        assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+        let part = get(&router, &uri, Some(&cookie), Some("bytes=3-5")).await;
+        assert_eq!(part.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(bytes(part).await.as_ref(), b"def");
+    }
+    // An unchanged version is answered without repeating the list.
+    let uri = format!("/api/library?version={}", library["version"]);
+    let same = body_json(get(&router, &uri, Some(&cookie), None).await).await;
+    assert!(same.get("movies").is_none());
+    // New, replaced, and deleted files are picked up by the next scan.
+    std::fs::write(folder.join("New.webm"), b"new").unwrap();
+    std::fs::remove_file(folder.join("First Film.mp4")).unwrap();
+    std::fs::write(
+        folder.join("Trilogy/Part 2/Second Film.mkv"),
+        b"longer than before",
+    )
+    .unwrap();
+    let grown = get(&router, &format!("/api/preview/{id}"), Some(&cookie), None).await;
+    assert_eq!(bytes(grown).await.as_ref(), b"longer than before");
+    manager.scan_library(None).await.unwrap();
+    let library = body_json(get(&router, &uri, Some(&cookie), None).await).await;
+    assert_eq!(library["movies"].as_array().unwrap().len(), 2);
+    find(&library, "New.webm");
+    let root = manager.state.read().await.library.roots[0].id;
+    manager.remove_library_folder(root).await.unwrap();
+    let gone = get(&router, &format!("/api/preview/{id}"), Some(&cookie), None).await;
+    assert_eq!(gone.status(), StatusCode::NOT_FOUND);
+    assert!(folder.join("New.webm").exists());
+}
+
+#[tokio::test]
+async fn removing_a_library_folder_stops_streams_but_keeps_overlapping_folders() {
+    let (manager, router, dir) = setup().await;
+    let folder = movies(&manager, &dir).await;
+    std::fs::write(folder.join("Trilogy/Long.mp4"), vec![1; 4 * 1024 * 1024]).unwrap();
+    manager
+        .add_library_folders(vec![folder.join("Trilogy").to_string_lossy().into_owned()])
+        .await
+        .unwrap();
+    let cookie = login(&router).await;
+    let library = body_json(get(&router, "/api/library", Some(&cookie), None).await).await;
+    // A movie inside two chosen folders is listed once.
+    assert_eq!(library["movies"].as_array().unwrap().len(), 3);
+    let uri = format!(
+        "/api/preview/{}",
+        find(&library, "Long.mp4")["id"].as_str().unwrap()
+    );
+    let mut stream = get(&router, &uri, Some(&cookie), None).await.into_body();
+    stream.frame().await.unwrap().unwrap();
+    let root = manager.state.read().await.library.roots[0].id;
+    manager.remove_library_folder(root).await.unwrap();
+    assert!(stream.collect().await.is_err());
+    let library = body_json(get(&router, "/api/library", Some(&cookie), None).await).await;
+    assert_eq!(library["movies"].as_array().unwrap().len(), 2);
+    let again = get(&router, &uri, Some(&cookie), Some("bytes=0-0")).await;
+    assert_eq!(again.status(), StatusCode::PARTIAL_CONTENT);
+}
+
+#[tokio::test]
+async fn library_folders_survive_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings = dir.path().join("config/settings.json");
+    let manager = Manager::new(Some(settings.clone()));
+    let folder = movies(&manager, &dir).await;
+    let restarted = Manager::new(Some(settings.clone()));
+    restarted.scan_library(None).await.unwrap();
+    let view = restarted.snapshot().await.library;
+    assert_eq!((view.roots.len(), view.roots[0].movies), (1, 2));
+    assert!(view.roots[0].available);
+    assert!(!view.roots[0].path.starts_with(r"\\?\"));
+    // An unplugged drive stays listed and works again once it is back.
+    let away = dir.path().join("Unplugged");
+    std::fs::rename(&folder, &away).unwrap();
+    let restarted = Manager::new(Some(settings.clone()));
+    restarted.scan_library(None).await.unwrap();
+    let view = restarted.snapshot().await.library;
+    assert_eq!((view.roots.len(), view.roots[0].available), (1, false));
+    std::fs::rename(&away, &folder).unwrap();
+    restarted.scan_library(None).await.unwrap();
+    let view = restarted.snapshot().await.library;
+    assert_eq!((view.roots[0].movies, view.roots[0].available), (2, true));
+    restarted
+        .remove_library_folder(view.roots[0].id)
+        .await
+        .unwrap();
+    let restarted = Manager::new(Some(settings));
+    assert!(restarted.snapshot().await.library.roots.is_empty());
+}
+
+#[tokio::test]
+async fn media_player_links_open_one_movie_until_the_session_is_locked() {
+    let (manager, router, dir) = setup().await;
+    movies(&manager, &dir).await;
+    let shared = add(&manager, &dir, "shared.txt", b"hello").await;
+    let cookie = login(&router).await;
+    let library = body_json(get(&router, "/api/library", Some(&cookie), None).await).await;
+    let id = find(&library, "First Film.mp4")["id"].as_str().unwrap();
+    let link_uri = format!("/api/library/{id}/link");
+    let denied = post(&router, &link_uri, None).await;
+    assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+    let other = format!("/api/library/{}/link", shared.id);
+    let other = post(&router, &other, Some(&cookie)).await;
+    assert_eq!(other.status(), StatusCode::NOT_FOUND);
+    let link = body_json(post(&router, &link_uri, Some(&cookie)).await).await;
+    let url = link["url"].as_str().unwrap();
+    assert!(url.ends_with("/First%20Film.mp4"));
+    // The page's sign-in may run out while the player keeps going.
+    for peer in manager.state.write().await.peers.values_mut() {
+        peer.expires = 0;
+    }
+    let part = get(&router, url, None, Some("bytes=2-4")).await;
+    assert_eq!(part.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(bytes(part).await.as_ref(), b"234");
+    let list = get(&router, link["playlist"].as_str().unwrap(), None, None).await;
+    let list = String::from_utf8(bytes(list).await.to_vec()).unwrap();
+    assert!(list.contains(&format!("http://127.0.0.1:8080{url}")));
+    // The link is not a sign-in, and changing it breaks its signature.
+    let token = url.split('/').nth(3).unwrap();
+    let forged = format!("ufs_session={token}");
+    let denied = get(&router, "/api/files", Some(&forged), None).await;
+    assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+    let session = cookie.trim_start_matches("ufs_session=");
+    let denied = get(&router, &format!("/api/play/{session}/x.mp4"), None, None).await;
+    assert_eq!(denied.status(), StatusCode::NOT_FOUND);
+    let cookie = login(&router).await;
+    let link = body_json(post(&router, &link_uri, Some(&cookie)).await).await;
+    let out = post(&router, "/api/logout", Some(&cookie)).await;
+    assert_eq!(out.status(), StatusCode::OK);
+    let gone = get(&router, link["url"].as_str().unwrap(), None, None).await;
+    assert_eq!(gone.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn sessions_are_extended_only_while_watching_or_downloading() {
+    let (manager, router, _dir) = setup().await;
+    let cookie = login(&router).await;
+    let expires = || async {
+        manager
+            .state
+            .read()
+            .await
+            .peers
+            .values()
+            .next()
+            .unwrap()
+            .expires
+    };
+    let fresh = get(&router, "/api/activity?watching=true", Some(&cookie), None).await;
+    assert!(!fresh.headers().contains_key(header::SET_COOKIE));
+    let soon = ufs::auth::unix_now() + 60;
+    for peer in manager.state.write().await.peers.values_mut() {
+        peer.expires = soon;
+    }
+    let idle = get(&router, "/api/activity", Some(&cookie), None).await;
+    assert!(!idle.headers().contains_key(header::SET_COOKIE));
+    assert_eq!(expires().await, soon);
+    let watching = get(&router, "/api/activity?watching=true", Some(&cookie), None).await;
+    let renewed = watching.headers()[header::SET_COOKIE].to_str().unwrap();
+    assert!(renewed.contains("HttpOnly") && renewed.contains("SameSite=Strict"));
+    let renewed = renewed.split(';').next().unwrap().to_owned();
+    assert!(expires().await > soon + 1000);
+    let files = get(&router, "/api/files", Some(&renewed), None).await;
+    assert_eq!(files.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn seeking_through_a_movie_is_one_viewing_that_ends_normally() {
+    let (manager, router, dir) = setup().await;
+    movies(&manager, &dir).await;
+    let cookie = login(&router).await;
+    let library = body_json(get(&router, "/api/library", Some(&cookie), None).await).await;
+    let uri = format!(
+        "/api/preview/{}?request={}",
+        find(&library, "First Film.mp4")["id"].as_str().unwrap(),
+        uuid::Uuid::new_v4()
+    );
+    let mut id = String::new();
+    for range in ["bytes=0-3", "bytes=2-5", "bytes=8-"] {
+        let response = get(&router, &uri, Some(&cookie), Some(range)).await;
+        id = response.headers()["x-ufs-transfer-id"]
+            .to_str()
+            .unwrap()
+            .into();
+        bytes(response).await;
+    }
+    assert_eq!(manager.state.read().await.transfers.len(), 1);
+    tokio::time::sleep(Duration::from_millis(3300)).await;
+    let view = finished(&manager, &id).await.view();
+    assert_eq!(
+        (view.status.as_str(), view.bytes, view.preview),
+        ("completed", 8, true)
+    );
+}

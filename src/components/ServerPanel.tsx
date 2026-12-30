@@ -45,7 +45,7 @@ export default function ServerPanel({
             <span>
               {server.online
                 ? server.url || 'Creating your internet connection…'
-                : 'Add your files, then start sharing.'}
+                : 'Choose movie folders or add files, then start sharing.'}
             </span>
           </div>
         </div>

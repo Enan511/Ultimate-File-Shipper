@@ -29,7 +29,13 @@ Quick Tunnels have no uptime guarantee and use a different hostname each session
 - **Include PIN in the QR code** is optional and off initially.
 - Leave the PIN field in Settings empty to generate a new six-digit PIN per session, or configure a 4–6 digit PIN / 8–128 character password. Credentials are not saved to the preferences file.
 
-Receiver authentication lasts 30 minutes. A new request after expiry requires unlocking again. Stopping the server revokes its authenticated receiver sessions.
+Receiver authentication lasts 30 minutes and is extended while that device is watching a movie or downloading. A new request after expiry requires unlocking again. Stopping the server revokes its authenticated receiver sessions.
+
+## Movie library
+
+Open **Movies** and click **Choose movie folders**. UFS finds the videos inside, including subfolders, and lists only those; other files in the folders are not shared. Folder locations are remembered after a restart. Removing a folder stops sharing it and never touches the files. A folder on an unplugged drive stays listed as **Folder not found** and returns when the drive does. While someone has the page open, new files appear within about half a minute; **Refresh** looks immediately.
+
+On the receiving device, the **Movies** tab offers search, folder and sort options, **Stream**, and **Download**. Streaming sends the original file without conversion, so the browser must support its format. If there is no picture or no sound, choose **Open in VLC**, which needs VLC on that device. Computers download a small playlist file to open with VLC. A VLC link works for up to 12 hours and stops when you stop the server or the receiver locks its session.
 
 ## Files and downloads
 
@@ -61,7 +67,8 @@ Closing normally hides the window in the tray. The tray menu offers Show Dashboa
 | PIN requests are limited          | Wait at least one minute after too many failed attempts.                                                      |
 | Source changed/unavailable        | Remove and re-add it after changes finish. Check permissions and keep the source available.                   |
 | QR code no longer works           | Restarted or expired sessions need the current sharing link and credential.                                   |
+| A movie has no picture or sound   | The browser does not support its format. Use **Open in VLC**, or download it and play it in another app.      |
 | ZIP progress lacks a percentage   | Streamed ZIP size is unknown. Sent bytes are available, but a reliable final percentage is not.               |
 | No notification sound             | Enable Delivery chime and interact with the dashboard, such as starting the server, to enable audio.          |
 
-Shared paths, peers, transfer history, and total-byte telemetry are in memory for the current app run. Only preferences persist in the app configuration directory.
+Shared files, peers, transfer history, and total-byte telemetry are in memory for the current app run. Preferences and movie folder locations persist in the app configuration directory.

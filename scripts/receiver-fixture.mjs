@@ -1,5 +1,5 @@
 import { spawn, execFileSync } from 'node:child_process';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -21,12 +21,24 @@ const fixture = await mkdtemp(join(tmpdir(), 'ufs-browser-fixture-'));
 const notes = join(fixture, 'Delivery notes.txt'),
   picture = join(fixture, 'Preview.png'),
   film = join(fixture, 'Holiday film.bin'),
-  project = join(fixture, 'Project files');
+  project = join(fixture, 'Project files'),
+  movies = join(fixture, 'Movies'),
+  series = join(fixture, 'Series');
 await mkdir(join(project, 'empty'), { recursive: true });
 await writeFile(notes, 'A direct delivery from Ultimate File Shipper.\n');
 // Large enough for Chromium to split into parallel range requests.
 await writeFile(film, Buffer.alloc(48 * 1024 * 1024, 7));
 await writeFile(join(project, 'blueprint.txt'), 'Original paths. No staging folder.\n');
+await mkdir(join(movies, 'Trilogy'), { recursive: true });
+await mkdir(series);
+const clip = await readFile(join(root, 'tests/fixtures/clip.webm'));
+await writeFile(join(movies, 'Sunrise (2020).webm'), clip);
+await writeFile(join(movies, 'Trilogy', 'Harbor 2.webm'), clip);
+await writeFile(join(movies, 'Trilogy', 'Harbor 10.webm'), clip);
+await writeFile(join(movies, 'Old Tape.avi'), Buffer.alloc(200_000, 3));
+await writeFile(join(movies, 'notes.txt'), 'Not a movie.\n');
+for (let episode = 1; episode <= 70; episode++)
+  await writeFile(join(series, `Episode ${episode}.webm`), clip);
 await writeFile(
   picture,
   Buffer.from(
@@ -39,7 +51,7 @@ const target = process.env.CARGO_TARGET_DIR
   : join(root, 'src-tauri/target');
 const child = spawn(
   join(target, 'debug', process.platform === 'win32' ? 'ufs-server.exe' : 'ufs-server'),
-  ['--port', '18941', notes, picture, project, film],
+  ['--port', '18941', '--library', movies, '--library', series, notes, picture, project, film],
   { cwd: root, env: { ...process.env, UFS_PIN: '629184' }, stdio: 'inherit', windowsHide: true },
 );
 let cleaning = false;

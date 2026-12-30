@@ -35,7 +35,7 @@ Open `http://127.0.0.1:1420`. The preview is explicitly labelled; sharing and fi
 5. The receiver unlocks the mobile page, previews media, and downloads individual files or all files as a streamed ZIP. No receiver can upload files or invoke desktop commands.
 6. Stop the server to revoke the session. By default, closing the window keeps it in the tray. The tray provides **Show Dashboard**, **Stop Server**, and **Quit**.
 
-Network, PIN, and expiry settings require stopping the server. Desktop preferences, auto-stop, and the aggregate per-client bandwidth cap can be changed during a session. Session credentials and shared paths are not persisted. Preferences are stored in the app's configuration directory.
+Network, PIN, and expiry settings require stopping the server. Desktop preferences, auto-stop, and the aggregate per-client bandwidth cap can be changed during a session. Session credentials and individually shared paths are not persisted. Preferences and movie folder locations are stored in the app's configuration directory (`settings.json` and `library.json`).
 
 ## 3. Build the installer
 
@@ -66,10 +66,13 @@ The originals are preserved in `assets/official-icon.jpg` and `assets/official-v
 | `src-tauri/src/streaming.rs` | 64 KiB async reads, multipart ranges, HTTP validators, HEAD, byte counting, cancellation, transfer finalization               |
 | `src-tauri/src/archive.rs`   | ZIP64 producer, async_zip entry streams, 256 KiB backpressure pipe, producer error propagation                                |
 | `src-tauri/src/files.rs`     | Canonical source registration, metadata-only manifests, symlink checks, safe archive names, guarded source cleanup            |
+| `src-tauri/src/library.rs`   | Movie folders: persistence, bounded scanning, stable opaque ids, and video type detection                                     |
 | `src-tauri/src/tunnel.rs`    | Managed sidecar process, isolated temporary tunnel configuration, HTTPS URL discovery, timeout and shutdown                   |
 | `src-tauri/src/desktop.rs`   | Tauri commands/events, tray, notifications, close behavior, opt-in background clipboard path offers                           |
 
 File downloads support single and multipart `206` responses, suffix/open-ended ranges, `416` with `Content-Range`, strong ETags, `If-Range`, conditional requests, and HEAD without starting a transfer. At most 16 requested ranges are accepted before falling back to a normal response. Reads use a fixed 64 KiB buffer, independent of file size.
+
+Movie folders are scanned for video extensions only, up to 64 folders, 20,000 movies, and 500,000 visited entries. A receiver request starts a new scan when the last one is over 20 seconds old, and the list is only resent when its version changes. Movies go through the same checked-open and range code as shared files. Media players cannot use the session cookie, so `POST /api/library/{id}/link` signs a separate link for one movie.
 
 Directories and Download All use a **Stored ZIP64** stream for low CPU overhead and broad ZIP compatibility. Only archive metadata is held in memory. A 256 KiB duplex pipe backpressures the producer; cancelling the response aborts it. A producer error aborts the HTTP body instead of silently returning a truncated successful ZIP.
 
@@ -85,6 +88,7 @@ Archive work is limited to two concurrent producers, 100,000 entries and 32 MiB 
 | `src/motion.css`, `src/components/motion.tsx` | Micro-interactions, rolling counters, icon swaps; disabled by reduced-motion preferences                                   |
 | `src/components/BandwidthChart.tsx`           | Actual rolling bandwidth samples and a truthful idle state                                                                 |
 | `src/components/FilesTable.tsx`               | Source paths, file types/sizes, folder ZIP labels, search, sharing, remove and source-preservation controls                |
+| `src/components/MoviesView.tsx`               | Movie folder selection, status, and removal                                                                                |
 | `src/components/TransfersView.tsx`            | Live meters, rolling speed, ETA, cancellation, completed/cancelled/failed history                                          |
 | `src/components/SettingsView.tsx`             | Network, PIN/password, expiry, auto-stop, per-client cap, tray, notifications, sound, clipboard preferences                |
 | `src/components/ui.tsx`                       | Accessible native-dialog wrapper, switches, file icons, toasts                                                             |
@@ -144,4 +148,4 @@ $env:UFS_PIN = '629184'
 cargo run --manifest-path src-tauri/Cargo.toml --no-default-features --bin ufs-server -- --bind 127.0.0.1 --port 8080 'D:\path\to\a\file'
 ```
 
-Add `--global` for the bundled tunnel. No files are shared by default. `Ctrl+C` stops the listener. Do not put real session passwords on command lines or in shared logs.
+Add `--library 'D:\Movies'` to share a movie folder, and `--global` for the bundled tunnel. No files are shared by default. `Ctrl+C` stops the listener. Do not put real session passwords on command lines or in shared logs.

@@ -13,11 +13,21 @@ use uuid::Uuid;
 
 pub const COOKIE_NAME: &str = "ufs_session";
 pub const TOKEN_TTL: u64 = 30 * 60;
+/// Long enough for a film with a break, in a player that cannot sign in again.
+pub const LINK_TTL: u64 = 12 * 60 * 60;
+const LINK_DOMAIN: &[u8] = b"ufs-link:";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Claims {
     pub session: Uuid,
     pub peer: Uuid,
+    pub expires: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LinkClaims {
+    pub peer: Uuid,
+    pub item: Uuid,
     pub expires: u64,
 }
 
@@ -88,9 +98,40 @@ impl Security {
             peer,
             expires: unix_now() + TOKEN_TTL,
         };
-        let payload =
-            URL_SAFE_NO_PAD.encode(serde_json::to_vec(&claims).expect("serializable claims"));
+        self.seal(
+            b"",
+            &serde_json::to_vec(&claims).expect("serializable claims"),
+        )
+    }
+
+    pub fn verify(&self, token: &str) -> Option<Claims> {
+        let claims: Claims = serde_json::from_slice(&self.open(b"", token)?).ok()?;
+        (claims.session == self.id && claims.expires > unix_now()).then_some(claims)
+    }
+
+    /// Media players have no cookies. This link opens one movie and nothing else.
+    pub fn issue_link(&self, peer: Uuid, item: Uuid) -> String {
+        let claims = LinkClaims {
+            peer,
+            item,
+            expires: unix_now() + LINK_TTL,
+        };
+        self.seal(
+            LINK_DOMAIN,
+            &serde_json::to_vec(&claims).expect("serializable claims"),
+        )
+    }
+
+    pub fn verify_link(&self, token: &str) -> Option<LinkClaims> {
+        let claims: LinkClaims = serde_json::from_slice(&self.open(LINK_DOMAIN, token)?).ok()?;
+        (claims.expires > unix_now()).then_some(claims)
+    }
+
+    /// The domain keeps a movie link from ever being accepted as a session cookie.
+    fn seal(&self, domain: &[u8], claims: &[u8]) -> String {
+        let payload = URL_SAFE_NO_PAD.encode(claims);
         let mut mac = Hmac::<Sha256>::new_from_slice(&self.key).expect("HMAC key");
+        mac.update(domain);
         mac.update(payload.as_bytes());
         format!(
             "{payload}.{}",
@@ -98,17 +139,17 @@ impl Security {
         )
     }
 
-    pub fn verify(&self, token: &str) -> Option<Claims> {
+    fn open(&self, domain: &[u8], token: &str) -> Option<Vec<u8>> {
         if token.len() > 1024 {
             return None;
         }
         let (payload, signature) = token.split_once('.')?;
         let mut mac = Hmac::<Sha256>::new_from_slice(&self.key).ok()?;
+        mac.update(domain);
         mac.update(payload.as_bytes());
         mac.verify_slice(&URL_SAFE_NO_PAD.decode(signature).ok()?)
             .ok()?;
-        let claims: Claims = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).ok()?).ok()?;
-        (claims.session == self.id && claims.expires > unix_now()).then_some(claims)
+        URL_SAFE_NO_PAD.decode(payload).ok()
     }
 }
 
@@ -144,6 +185,16 @@ mod tests {
         assert!(Security::new("123456").verify(&token).is_none());
         assert!(security.verify_pin("123456"));
         assert!(!security.verify_pin("000000"));
+    }
+    #[test]
+    fn movie_links_and_session_tokens_are_not_interchangeable() {
+        let security = Security::new("123456");
+        let (peer, item) = (Uuid::new_v4(), Uuid::new_v4());
+        let link = security.issue_link(peer, item);
+        assert_eq!(security.verify_link(&link).unwrap().item, item);
+        assert!(security.verify(&link).is_none());
+        assert!(security.verify_link(&security.issue(peer)).is_none());
+        assert!(Security::new("123456").verify_link(&link).is_none());
     }
     #[test]
     fn pins_and_rate_limits() {

@@ -11,6 +11,7 @@ import {
   Copy,
   FilePlus2,
   Files,
+  Film,
   FolderPlus,
   Gauge,
   HelpCircle,
@@ -33,6 +34,7 @@ import type { AppEvent, Page, Settings, SharedItem, Snapshot } from './types';
 import { Modal, Toasts } from './components/ui';
 import type { Toast } from './components/ui';
 import BandwidthChart from './components/BandwidthChart';
+import MoviesView from './components/MoviesView';
 import FilesTable from './components/FilesTable';
 import SettingsView from './components/SettingsView';
 import TransfersView from './components/TransfersView';
@@ -41,6 +43,7 @@ import { RollingText, spring, Swap } from './components/motion';
 
 const navigation = [
   { id: 'dashboard' as Page, label: 'Dashboard', icon: LayoutDashboard },
+  { id: 'movies' as Page, label: 'Movies', icon: Film },
   { id: 'files' as Page, label: 'Shared files', icon: Files },
   { id: 'transfers' as Page, label: 'Active transfers', icon: Activity },
   { id: 'settings' as Page, label: 'Settings', icon: Settings2 },
@@ -137,6 +140,25 @@ export default function App() {
     [addPaths, notify],
   );
 
+  const pickLibrary = useCallback(async () => {
+    if (!desktop) {
+      notify('Launch the desktop app with npm run desktop to choose movie folders.', true);
+      return;
+    }
+    try {
+      const { open } = await import('@tauri-apps/plugin-dialog');
+      const paths = await open({ directory: true, multiple: true, title: 'Choose movie folders' });
+      if (paths)
+        await run(
+          'add_library_folders',
+          { paths: Array.isArray(paths) ? paths : [paths] },
+          'Movie folders updated. Originals stay in place.',
+        );
+    } catch (error) {
+      notify(String(error), true);
+    }
+  }, [run, notify]);
+
   useEffect(() => {
     if (!desktop) return;
     let disposed = false;
@@ -218,7 +240,8 @@ export default function App() {
     };
   }, [notify]);
 
-  const { server, settings, items, transfers, peers } = snapshot;
+  const { server, settings, items, library, transfers, peers } = snapshot;
+  const movieCount = library.roots.reduce((sum, root) => sum + root.movies, 0);
   const active = transfers.filter((transfer) => transfer.status === 'active');
   const changeSettings = (patch: Partial<Settings>) =>
     run('update_settings', { settings: { ...settings, ...patch } });
@@ -270,6 +293,15 @@ export default function App() {
         </>
       ),
       text: 'Big ideas. Bigger files. Effortlessly delivered.',
+    },
+    movies: {
+      label: 'Movies',
+      title: (
+        <>
+          Your movies. <span>Any screen.</span>
+        </>
+      ),
+      text: 'Choose folders once, then stream or download from any device.',
     },
     files: {
       label: 'Shared files',
@@ -334,6 +366,11 @@ export default function App() {
               >
                 <Icon size={18} strokeWidth={1.7} />
                 <span>{label}</span>
+                {id === 'movies' && movieCount > 0 && (
+                  <span className="nav-count" key={movieCount}>
+                    {movieCount}
+                  </span>
+                )}
                 {id === 'files' && items.length > 0 && (
                   <span className="nav-count" key={items.length}>
                     {items.length}
@@ -370,7 +407,7 @@ export default function App() {
               <ArrowUpRight size={13} />
             </button>
             <div className="sidebar-version">
-              Ultimate File Shipper <span>v0.1</span>
+              Ultimate File Shipper <span>v0.2</span>
             </div>
           </div>
         </aside>
@@ -517,6 +554,24 @@ export default function App() {
                       />
                     </div>
                   </>
+                )}
+                {page === 'movies' && (
+                  <MoviesView
+                    library={library}
+                    online={server.online && !!server.url}
+                    busy={busy}
+                    onPick={() => void pickLibrary()}
+                    onRefresh={() => void run('scan_library', undefined, 'Movie list refreshed.')}
+                    onRemove={(id) =>
+                      void run(
+                        'remove_library_folder',
+                        { id },
+                        'Folder removed from Movies. Your files are untouched.',
+                      )
+                    }
+                    onToggle={startStop}
+                    onShare={() => setSharing({})}
+                  />
                 )}
                 {page === 'files' && (
                   <>

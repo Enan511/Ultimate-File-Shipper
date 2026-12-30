@@ -1,7 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 — Movie server
 
+- Movies page in the desktop app: choose folders once, and every video inside them (including subfolders) can be browsed from other devices. Folders are remembered after a restart, and new movies appear automatically.
+- Receiver page: browse, search, filter, and sort movies, then stream or download them. Seeking is supported.
+- **Open in VLC** hands a movie to VLC on Android, iPhone, iPad, and computers for formats the browser cannot play, using a link that opens only that movie.
+- A session stays signed in while it is watching or downloading, so long films are no longer cut off after 30 minutes.
+- Watching a movie appears as one entry in Transfers instead of one per seek.
 - Fixed one mobile download appearing as several transfers, with one completed and the rest cancelled. Android Chrome splits a download into parallel range requests; UFS now tracks every request from one tap as a single transfer. Delivery notifications, auto-stop, and saved-file receipts now work for these downloads too.
 - Interrupted browser downloads get a three-second handoff window before showing as cancelled, and resuming continues the same transfer.
 - Mobile page: swipe a file right to download, touch ripples and haptics, live progress inside download buttons, smooth progress bars, unlock and error animations, and pull-down to close previews.

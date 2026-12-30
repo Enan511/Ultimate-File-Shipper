@@ -68,14 +68,41 @@
           </div>
           <button id="logout" class="subtle">Lock session ↗</button>
         </div>
-        <div class="toolbar">
-          <label class="wake"
-            ><input id="wake-toggle" type="checkbox" /> Keep screen awake while downloading</label
-          ><button id="download-all" class="primary"></button>
+        <div class="views" id="views" role="group" aria-label="What to show" hidden>
+          <button type="button" data-view="movies" aria-pressed="false">
+            Movies <span id="movie-count"></span></button
+          ><button type="button" data-view="files" aria-pressed="true">
+            Shared files <span id="file-count"></span>
+          </button>
         </div>
-        <p class="wake-note" id="wake-note" role="status"></p>
-        <p class="swipe-hint" id="swipe-hint">Tip: swipe a file to the right to download it.</p>
-        <div id="files" class="files"></div>
+        <div id="movies-view" hidden>
+          <div class="movie-tools">
+            <input
+              id="movie-search"
+              type="search"
+              placeholder="Search movies"
+              aria-label="Search movies"
+              autocomplete="off"
+            /><select id="movie-folder" aria-label="Folder"></select
+            ><select id="movie-sort" aria-label="Sort movies">
+              <option value="name">Name</option>
+              <option value="new">Newest first</option>
+              <option value="size">Largest first</option>
+            </select>
+          </div>
+          <div id="movies" class="files"></div>
+          <button type="button" id="movies-more" class="subtle more" hidden>Show more</button>
+        </div>
+        <div id="files-view">
+          <div class="toolbar">
+            <label class="wake"
+              ><input id="wake-toggle" type="checkbox" /> Keep screen awake while downloading</label
+            ><button id="download-all" class="primary"></button>
+          </div>
+          <p class="wake-note" id="wake-note" role="status"></p>
+          <p class="swipe-hint" id="swipe-hint">Tip: swipe a file to the right to download it.</p>
+          <div id="files" class="files"></div>
+        </div>
         <div id="activity-section" hidden>
           <div class="section-heading">
             <h2>Your transfers</h2>
@@ -99,6 +126,10 @@
         <button id="close-preview" class="icon-button" aria-label="Close preview">✕</button>
       </div>
       <div id="preview-content"></div>
+      <div id="external" class="external" hidden>
+        <p id="external-text"></p>
+        <button type="button" id="open-external" class="subtle">Open in VLC ↗</button>
+      </div>
     </dialog>
     <dialog id="confirm">
       <div class="confirm-content">

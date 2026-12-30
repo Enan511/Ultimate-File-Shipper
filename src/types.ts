@@ -39,6 +39,14 @@ export interface Transfer {
   confirmed: boolean;
   note: string | null;
 }
+export interface LibraryFolder {
+  id: string;
+  name: string;
+  path: string;
+  available: boolean;
+  movies: number;
+  size: number;
+}
 export interface Snapshot {
   settings: Settings;
   server: {
@@ -50,6 +58,7 @@ export interface Snapshot {
     lastError: string | null;
   };
   items: SharedItem[];
+  library: { roots: LibraryFolder[]; scanning: boolean };
   interfaces: { name: string; ip: string }[];
   peers: { id: string; ip: string; device: string; activeTransfers: number }[];
   transfers: Transfer[];
@@ -61,4 +70,4 @@ export type AppEvent =
   | { type: 'transferCompleted'; name: string; device: string }
   | { type: 'clipboardPaths'; paths: string[] }
   | { type: 'notice'; message: string };
-export type Page = 'dashboard' | 'files' | 'transfers' | 'settings';
+export type Page = 'dashboard' | 'movies' | 'files' | 'transfers' | 'settings';

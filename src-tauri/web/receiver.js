@@ -13,7 +13,13 @@ const state = {
   rows: new Map(),
   seen: new Set(),
   polling: false,
+  library: { version: null, roots: [], movies: [] },
+  libraryAt: 0,
+  view: null,
+  shown: 0,
+  watching: null,
 };
+const PAGE = 60;
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const coarsePointer = matchMedia('(pointer: coarse)');
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -76,6 +82,10 @@ function lock() {
   $('locked').hidden = false;
   $('unlocked').hidden = true;
   $('pin').value = '';
+  // Versions restart with the host, so an old one must not hide a new library.
+  state.library = { version: null, roots: [], movies: [] };
+  state.libraryAt = 0;
+  if ($('preview').open) $('preview').close();
   releaseWake();
 }
 async function unlock(pin) {
@@ -105,6 +115,7 @@ async function unlock(pin) {
 }
 async function loadFiles() {
   const data = await api('/api/files');
+  await loadLibrary();
   state.authenticated = true;
   $('locked').hidden = true;
   $('unlocked').hidden = false;
@@ -114,10 +125,121 @@ async function loadFiles() {
     state.items = data.items;
     renderFiles();
   }
+  renderViews();
+}
+async function loadLibrary() {
+  if (Date.now() - state.libraryAt < 5000) return;
+  const { version } = state.library;
+  const data = await api(`/api/library${version === null ? '' : `?version=${version}`}`);
+  state.libraryAt = Date.now();
+  if (!data.movies) return;
+  const roots = new Map(data.roots.map((root) => [root.id, root.name]));
+  const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+  state.library = {
+    version: data.version,
+    roots: data.roots,
+    movies: data.movies
+      .map((movie) => {
+        const dot = movie.name.lastIndexOf('.');
+        const place = [roots.get(movie.root), ...movie.folder.split('/').filter(Boolean)];
+        return {
+          ...movie,
+          title: dot > 0 ? movie.name.slice(0, dot) : movie.name,
+          type: dot > 0 ? movie.name.slice(dot + 1).toUpperCase() : 'VIDEO',
+          place: place.join(' › '),
+          text: `${movie.name} ${place.join(' ')}`.toLowerCase(),
+        };
+      })
+      .sort((a, b) => byName.compare(a.title, b.title) || byName.compare(a.place, b.place)),
+  };
+  const folder = $('movie-folder');
+  const chosen = folder.value;
+  folder.replaceChildren(
+    new Option('All folders', ''),
+    ...data.roots.map((root) => new Option(root.name, root.id)),
+  );
+  folder.value = roots.has(chosen) ? chosen : '';
+  folder.hidden = data.roots.length < 2;
+  renderMovies(true);
+}
+function renderViews() {
+  const library = state.library.roots.length > 0;
+  $('views').hidden = !library;
+  $('movie-count').textContent = state.library.movies.length;
+  $('file-count').textContent = state.items.length;
+  const view = !library
+    ? 'files'
+    : state.view || (selectedFile && state.items.length ? 'files' : 'movies');
+  $('movies-view').hidden = view !== 'movies';
+  $('files-view').hidden = view !== 'files';
+  for (const button of $('views').children)
+    button.setAttribute('aria-pressed', String(button.dataset.view === view));
+  const list = view === 'movies' ? state.library.movies : state.items;
+  const noun = view === 'movies' ? 'movie' : 'shared item';
+  $('file-summary').textContent =
+    `${list.length} ${noun}${list.length === 1 ? '' : 's'} · ${fmt(list.reduce((sum, item) => sum + item.size, 0))} · Direct from the host’s device`;
+}
+// A library update keeps the list as long as it was, so it never jumps while scrolling.
+function renderMovies(keep = false) {
+  const words = $('movie-search').value.toLowerCase().split(/\s+/).filter(Boolean);
+  const folder = $('movie-folder').value;
+  const found = state.library.movies.filter(
+    (movie) =>
+      (!folder || movie.root === folder) && words.every((word) => movie.text.includes(word)),
+  );
+  const sort = $('movie-sort').value;
+  if (sort === 'new') found.sort((a, b) => b.modified - a.modified);
+  if (sort === 'size') found.sort((a, b) => b.size - a.size);
+  state.shown = keep ? Math.max(state.shown, PAGE) : PAGE;
+  state.found = found;
+  $('movies').replaceChildren(...found.slice(0, state.shown).map(movieCard));
+  if (!found.length)
+    $('movies').append(
+      element(
+        'div',
+        'empty',
+        state.library.movies.length
+          ? 'No movies match your search.'
+          : 'No movies found yet. Videos in the host’s folders will appear here.',
+      ),
+    );
+  $('movies-more').hidden = found.length <= state.shown;
+  renderButtons();
+}
+function movieCard(movie) {
+  const card = element('article', 'file movie');
+  const body = element('div', 'file-body');
+  const top = element('div', 'file-top');
+  const info = element('div', 'file-info');
+  info.append(
+    element('h2', '', movie.title),
+    element('p', '', `${fmt(movie.size)} · ${movie.type}`),
+    element('p', 'place', movie.place),
+  );
+  top.append(element('div', 'file-icon', '▷'), info);
+  const actions = element('div', 'file-buttons');
+  const stream = element('button', 'subtle', '▷ Stream');
+  stream.setAttribute('aria-label', `Stream ${movie.title}`);
+  stream.addEventListener('click', () => watch(movie));
+  const start = () => downloadFile(`/api/download/${movie.id}`, movie.name, movie.id);
+  const download = element('button', 'primary download');
+  download.dataset.key = movie.id;
+  dressButton(download, 'Download');
+  download.setAttribute('aria-label', `Download ${movie.title}`);
+  download.addEventListener('click', start);
+  actions.append(stream, download);
+  body.append(top, actions);
+  card.append(swipeLane(), body);
+  swipeToDownload(card, body, start);
+  return card;
+}
+function swipeLane() {
+  const lane = element('div', 'swipe-lane');
+  lane.setAttribute('aria-hidden', 'true');
+  lane.append(element('span', 'swipe-arrow', '↓'), element('span', 'swipe-text'));
+  return lane;
 }
 function renderFiles() {
-  $('file-summary').textContent =
-    `${state.items.length} shared ${state.items.length === 1 ? 'item' : 'items'} · ${fmt(state.items.reduce((sum, item) => sum + item.size, 0))} · Direct from the host’s device`;
   let entering = 0;
   const nodes = state.items.map((item) => {
     const card = element('article', 'file');
@@ -184,10 +306,7 @@ function renderFiles() {
       body.append(
         element('p', 'delete-note', 'Host requests confirmation after you save this file.'),
       );
-    const lane = element('div', 'swipe-lane');
-    lane.setAttribute('aria-hidden', 'true');
-    lane.append(element('span', 'swipe-arrow', '↓'), element('span', 'swipe-text'));
-    card.append(lane, body);
+    card.append(swipeLane(), body);
     swipeToDownload(card, body, start);
     return card;
   });
@@ -421,6 +540,53 @@ async function downloadFile(url, name, key) {
     await syncWake();
   }
 }
+function watch(movie) {
+  state.watching = movie;
+  $('external').hidden = false;
+  $('external-text').textContent =
+    'No picture or no sound? This browser may not support the format. VLC plays almost everything.';
+  // Seeking opens new requests. The id lets the host show them as one viewing.
+  preview({
+    name: movie.title,
+    mime: 'video/',
+    url: `/api/preview/${movie.id}?request=${requestId()}`,
+    failed: 'This browser can’t play this movie. Open it in VLC or download it.',
+  });
+}
+async function openExternal() {
+  const movie = state.watching;
+  if (!movie) return;
+  const button = $('open-external');
+  button.disabled = true;
+  try {
+    const link = await api(`/api/library/${movie.id}/link`, { method: 'POST' });
+    for (const media of $('preview-content').querySelectorAll('video')) media.pause();
+    const url = new URL(link.url, location.href);
+    const agent = navigator.userAgent;
+    if (/android/i.test(agent)) {
+      // Android offers VLC in the Play Store when it is not installed.
+      location.href = `intent://${url.host}${url.pathname}#Intent;scheme=${url.protocol.slice(0, -1)};type=video/*;package=org.videolan.vlc;end`;
+    } else if (
+      /iphone|ipad|ipod/i.test(agent) ||
+      (/macintosh/i.test(agent) && navigator.maxTouchPoints > 1)
+    ) {
+      location.href = `vlc-x-callback://x-callback-url/stream?url=${encodeURIComponent(url.href)}`;
+      toast('Nothing happened? Install VLC from the App Store, then try again.');
+    } else {
+      const playlist = element('a');
+      playlist.href = link.playlist;
+      playlist.download = '';
+      document.body.append(playlist);
+      playlist.click();
+      playlist.remove();
+      toast('Open the downloaded playlist file with VLC to start the movie.');
+    }
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    button.disabled = false;
+  }
+}
 function preview(item) {
   $('preview-name').textContent = item.name;
   const kind = item.mime.startsWith('video/')
@@ -429,7 +595,7 @@ function preview(item) {
       ? 'audio'
       : 'img';
   const player = element(kind);
-  player.src = `/api/preview/${item.id}`;
+  player.src = item.url || `/api/preview/${item.id}`;
   if (kind !== 'img') {
     player.controls = true;
     player.preload = 'metadata';
@@ -443,12 +609,16 @@ function preview(item) {
   player.addEventListener('error', () => {
     if (!player.isConnected || !$('preview').open) return;
     content.classList.remove('loading');
-    content.replaceChildren(element('p', 'preview-error', 'This preview could not be loaded.'));
+    content.replaceChildren(
+      element('p', 'preview-error', item.failed || 'This preview could not be loaded.'),
+    );
   });
   content.replaceChildren(player);
   $('preview').showModal();
 }
 function stopPreview() {
+  state.watching = null;
+  $('external').hidden = true;
   for (const media of $('preview-content').querySelectorAll('video,audio')) {
     media.pause();
     media.removeAttribute('src');
@@ -638,6 +808,23 @@ document.addEventListener('touchstart', () => {}, { passive: true });
   });
   dialog.addEventListener('pointercancel', release);
 }
+for (const button of $('views').children)
+  button.addEventListener('click', () => {
+    state.view = button.dataset.view;
+    renderViews();
+  });
+$('movie-search').addEventListener('input', () => renderMovies());
+$('movie-folder').addEventListener('change', () => renderMovies());
+$('movie-sort').addEventListener('change', () => renderMovies());
+$('movies-more').addEventListener('click', () => {
+  $('movies').append(
+    ...state.found.slice(state.shown, state.shown + PAGE).map((movie) => movieCard(movie)),
+  );
+  state.shown += PAGE;
+  $('movies-more').hidden = state.found.length <= state.shown;
+  renderButtons();
+});
+$('open-external').addEventListener('click', openExternal);
 $('close-preview').addEventListener('click', () => $('preview').close());
 $('preview').addEventListener('close', stopPreview);
 $('confirm-cancel').addEventListener('click', () => $('confirm').close());
@@ -671,7 +858,8 @@ async function poll() {
   if (!state.authenticated || state.polling) return;
   state.polling = true;
   try {
-    const data = await api('/api/activity');
+    // Watching keeps the session open, so a long film is not cut off by its age.
+    const data = await api(`/api/activity${state.watching ? '?watching=true' : ''}`);
     state.transfers = data.transfers;
     connection(true);
     renderActivity();

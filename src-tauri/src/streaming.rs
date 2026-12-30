@@ -304,8 +304,7 @@ pub async fn file_response(
         .try_acquire_owned()
         .map_err(|_| ApiError::busy())?;
     let cancel = manager.state.read().await.session_cancel.clone();
-    // Every request from one tap reports progress against the whole file.
-    let request = request.filter(|_| !preview);
+    // Requests from one tap, or from watching one film, count towards the whole file.
     let coverage = if request.is_some() || item.size == 0 {
         vec![Coverage {
             item: item.id,

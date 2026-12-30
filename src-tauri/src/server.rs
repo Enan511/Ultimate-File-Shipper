@@ -1,6 +1,8 @@
 use crate::{
     archive,
-    auth::{self, Security, COOKIE_NAME, TOKEN_TTL},
+    auth::{self, Security, COOKIE_NAME, LINK_TTL, TOKEN_TTL},
+    files::{self, SharedItem, SourceStamp},
+    library,
     state::{ClientLimiter, Manager, NetworkMode, Peer, ServerControl, ServerInfo},
     streaming,
 };
@@ -15,6 +17,7 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr},
     sync::{atomic::Ordering, Arc},
@@ -109,6 +112,10 @@ pub fn router(manager: Manager) -> Router {
         .route("/api/auth", post(authenticate))
         .route("/api/logout", post(logout))
         .route("/api/files", get(list_files))
+        .route("/api/library", get(list_library))
+        .route("/api/library/{id}/link", post(create_link))
+        .route("/api/play/{token}/{name}", get(play_link))
+        .route("/api/playlist/{token}", get(playlist))
         .route("/api/activity", get(activity))
         .route("/api/download/all", get(download_all))
         .route("/api/download/{id}", get(download_item))
@@ -234,6 +241,15 @@ async fn client_ip(manager: &Manager, socket: SocketAddr, headers: &HeaderMap) -
     socket.ip()
 }
 
+fn session_cookie(token: &str, mode: NetworkMode) -> String {
+    let secure = if mode == NetworkMode::Global {
+        "; Secure"
+    } else {
+        ""
+    };
+    format!("{COOKIE_NAME}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={TOKEN_TTL}{secure}")
+}
+
 #[derive(Deserialize)]
 struct PinRequest {
     pin: String,
@@ -265,9 +281,7 @@ async fn authenticate(
         .map(|claims| claims.peer)
         .filter(|id| state.peers.contains_key(id));
     let id = existing.unwrap_or_else(Uuid::new_v4);
-    state
-        .peers
-        .retain(|_, peer| peer.expires > auth::unix_now());
+    state.peers.retain(|_, peer| peer.alive());
     if state.peers.len() >= 256 && !state.peers.contains_key(&id) {
         return Err(ApiError::busy());
     }
@@ -283,6 +297,7 @@ async fn authenticate(
         .into(),
         last_seen: Instant::now(),
         expires: auth::unix_now() + TOKEN_TTL,
+        links_until: 0,
         limiter: Arc::new(ClientLimiter::new(state.settings.bandwidth_mbps)),
         slots: Arc::new(Semaphore::new(8)),
     };
@@ -296,14 +311,7 @@ async fn authenticate(
         })
         .or_insert(peer);
     let token = state.security.as_ref().unwrap().issue(id);
-    let secure = if state.settings.mode == NetworkMode::Global {
-        "; Secure"
-    } else {
-        ""
-    };
-    let cookie = format!(
-        "{COOKIE_NAME}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={TOKEN_TTL}{secure}"
-    );
+    let cookie = session_cookie(&token, state.settings.mode);
     Ok((
         [(header::SET_COOKIE, cookie)],
         Json(json!({ "ok": true, "expiresIn": TOKEN_TTL })),
@@ -340,17 +348,49 @@ async fn list_files(
     Ok(Json(json!({ "items": items })))
 }
 
+#[derive(Deserialize)]
+struct ActivityQuery {
+    #[serde(default)]
+    watching: bool,
+}
+
 async fn activity(
     State(manager): State<Manager>,
+    Query(query): Query<ActivityQuery>,
     headers: HeaderMap,
-) -> Result<Json<serde_json::Value>, ApiError> {
+) -> Result<Response, ApiError> {
     let peer = current_peer(&manager, &headers).await?;
+    let cookie = renew(&manager, &peer, query.watching).await;
     let state = manager.state.read().await;
     let transfers: Vec<_> = state.transfers.iter().filter(|transfer| transfer.peer_id == peer.id).map(|transfer| {
         let view = transfer.view();
         json!({ "id": view.id, "request": transfer.request, "name": view.name, "total": view.total, "bytes": view.bytes, "status": view.status, "speedBps": view.speed_bps, "etaSeconds": view.eta_seconds, "preview": view.preview, "requiresConfirmation": view.requires_confirmation, "confirmed": view.confirmed })
     }).collect();
-    Ok(Json(json!({ "transfers": transfers })))
+    let mut response = Json(json!({ "transfers": transfers })).into_response();
+    if let Some(cookie) = cookie.and_then(|cookie| cookie.parse().ok()) {
+        response.headers_mut().insert(header::SET_COOKIE, cookie);
+    }
+    Ok(response)
+}
+
+/// Films outlast a sign-in. A session is extended while it is watching or downloading;
+/// an idle page still has to unlock again.
+async fn renew(manager: &Manager, peer: &Peer, watching: bool) -> Option<String> {
+    let now = auth::unix_now();
+    if peer.expires > now + TOKEN_TTL - 5 * 60 {
+        return None;
+    }
+    let mut state = manager.state.write().await;
+    let busy = watching
+        || state.transfers.iter().any(|transfer| {
+            transfer.peer_id == peer.id && transfer.status.load(Ordering::Acquire) == 0
+        });
+    if !busy {
+        return None;
+    }
+    state.peers.get_mut(&peer.id)?.expires = now + TOKEN_TTL;
+    let token = state.security.as_ref()?.issue(peer.id);
+    Some(session_cookie(&token, state.settings.mode))
 }
 
 /// Browsers may turn one tap into several HTTP requests. The page tags each tap,
@@ -358,6 +398,191 @@ async fn activity(
 #[derive(Deserialize)]
 struct DownloadQuery {
     request: Option<Uuid>,
+}
+
+async fn find_item(manager: &Manager, id: Uuid) -> Result<SharedItem, ApiError> {
+    let (mut item, movie) = {
+        let state = manager.state.read().await;
+        let item = state.item(id).cloned().ok_or_else(ApiError::missing)?;
+        (item, !state.items.iter().any(|item| item.id == id))
+    };
+    if movie {
+        // The last scan may predate a finished copy, so use the file as it is now.
+        let path = item.stamp.path.clone();
+        item.stamp = tokio::task::spawn_blocking(move || SourceStamp::read(&path))
+            .await
+            .map_err(ApiError::internal)?
+            .map_err(|_| ApiError::missing())?;
+        item.size = item.stamp.size;
+    }
+    Ok(item)
+}
+
+#[derive(Deserialize)]
+struct LibraryQuery {
+    version: Option<u64>,
+}
+
+async fn list_library(
+    State(manager): State<Manager>,
+    Query(query): Query<LibraryQuery>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    current_peer(&manager, &headers).await?;
+    let (body, stale) = {
+        let state = manager.state.read().await;
+        let library = &state.library;
+        let stale = !library.roots.is_empty()
+            && !library.scanning
+            && library
+                .scanned
+                .is_none_or(|at| at.elapsed() >= library::STALE_AFTER);
+        let body = if query.version == Some(library.version) {
+            json!({ "version": library.version })
+        } else {
+            // Receivers see folder names below the library, never where it is on the host.
+            let roots: Vec<_> = library
+                .roots
+                .iter()
+                .map(|root| json!({ "id": root.id, "name": root.name() }))
+                .collect();
+            let movies: Vec<_> = library
+                .movies
+                .values()
+                .map(|movie| json!({ "id": movie.item.id, "name": movie.item.name, "root": movie.root, "folder": movie.folder, "size": movie.item.size, "modified": movie.modified }))
+                .collect();
+            json!({ "version": library.version, "roots": roots, "movies": movies })
+        };
+        (body, stale)
+    };
+    if stale {
+        // A sleeping disk can be slow, so this answer does not wait for the new scan.
+        tokio::spawn(async move {
+            if let Err(error) = manager.scan_library(Some(library::STALE_AFTER)).await {
+                tracing::error!(%error, "movie library scan failed");
+            }
+        });
+    }
+    Ok(Json(body))
+}
+
+/// Creates a link for a media player, which cannot share the browser's session cookie.
+async fn create_link(
+    State(manager): State<Manager>,
+    Path(id): Path<Uuid>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let peer = current_peer(&manager, &headers).await?;
+    let mut state = manager.state.write().await;
+    let name = state
+        .library
+        .movies
+        .get(&id)
+        .map(|movie| movie.item.name.clone())
+        .ok_or_else(ApiError::missing)?;
+    let token = state
+        .security
+        .as_ref()
+        .ok_or_else(ApiError::unauthorized)?
+        .issue_link(peer.id, id);
+    state
+        .peers
+        .get_mut(&peer.id)
+        .ok_or_else(ApiError::unauthorized)?
+        .links_until = auth::unix_now() + LINK_TTL;
+    Ok(Json(json!({
+        "url": play_path(&token, &name),
+        "playlist": format!("/api/playlist/{token}"),
+    })))
+}
+
+/// The name is only there for the player's title and file type detection.
+fn play_path(token: &str, name: &str) -> String {
+    const KEEP: percent_encoding::AsciiSet = percent_encoding::NON_ALPHANUMERIC
+        .remove(b'.')
+        .remove(b'-')
+        .remove(b'_');
+    format!(
+        "/api/play/{token}/{}",
+        percent_encoding::utf8_percent_encode(&files::safe_name(name), &KEEP)
+    )
+}
+
+async fn linked_movie(manager: &Manager, token: &str) -> Result<(Peer, SharedItem), ApiError> {
+    let (peer, id) = {
+        let mut state = manager.state.write().await;
+        let claims = state
+            .security
+            .as_ref()
+            .and_then(|security| security.verify_link(token))
+            .ok_or_else(ApiError::missing)?;
+        // Locking the session or stopping the server removes the peer and its links.
+        let peer = state
+            .peers
+            .get_mut(&claims.peer)
+            .filter(|peer| peer.links_until > auth::unix_now())
+            .ok_or_else(ApiError::missing)?;
+        peer.last_seen = Instant::now();
+        (peer.clone(), claims.item)
+    };
+    if !manager.state.read().await.library.movies.contains_key(&id) {
+        return Err(ApiError::missing());
+    }
+    Ok((peer, find_item(manager, id).await?))
+}
+
+async fn play_link(
+    State(manager): State<Manager>,
+    Path((token, _name)): Path<(String, String)>,
+    headers: HeaderMap,
+    method: Method,
+) -> Result<Response, ApiError> {
+    let (peer, item) = linked_movie(&manager, &token).await?;
+    // Seeking opens new requests. They all belong to this one viewing.
+    let mut viewing = [0; 16];
+    viewing.copy_from_slice(&Sha256::digest(token.as_bytes())[..16]);
+    let viewing = uuid::Builder::from_random_bytes(viewing).into_uuid();
+    streaming::file_response(manager, peer, item, headers, method, true, Some(viewing)).await
+}
+
+async fn playlist(
+    State(manager): State<Manager>,
+    Path(token): Path<String>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let (_, item) = linked_movie(&manager, &token).await?;
+    // The security middleware has already checked this host name.
+    let host = headers
+        .get(header::HOST)
+        .and_then(|host| host.to_str().ok())
+        .unwrap_or("");
+    let tunnel = manager
+        .state
+        .read()
+        .await
+        .server
+        .url
+        .as_deref()
+        .is_some_and(|url| url == format!("https://{host}"));
+    let scheme = if tunnel { "https" } else { "http" };
+    let name = files::safe_name(&item.name);
+    Ok((
+        [
+            (
+                header::CONTENT_TYPE,
+                "audio/x-mpegurl; charset=utf-8".into(),
+            ),
+            (
+                header::CONTENT_DISPOSITION,
+                streaming::disposition(&format!("{name}.m3u8"), false),
+            ),
+        ],
+        format!(
+            "#EXTM3U\n#EXTINF:-1,{name}\n{scheme}://{host}{}\n",
+            play_path(&token, &item.name)
+        ),
+    )
+        .into_response())
 }
 
 async fn download_item(
@@ -368,15 +593,7 @@ async fn download_item(
     method: Method,
 ) -> Result<Response, ApiError> {
     let peer = current_peer(&manager, &headers).await?;
-    let item = {
-        let state = manager.state.read().await;
-        state
-            .items
-            .iter()
-            .find(|item| item.id == id && !state.deleting.contains(&id))
-            .cloned()
-            .ok_or_else(ApiError::missing)?
-    };
+    let item = find_item(&manager, id).await?;
     if item.is_directory {
         archive::response(manager, peer, vec![item], method, query.request).await
     } else {
@@ -387,19 +604,12 @@ async fn download_item(
 async fn preview_item(
     State(manager): State<Manager>,
     Path(id): Path<Uuid>,
+    Query(query): Query<DownloadQuery>,
     headers: HeaderMap,
     method: Method,
 ) -> Result<Response, ApiError> {
     let peer = current_peer(&manager, &headers).await?;
-    let item = {
-        let state = manager.state.read().await;
-        state
-            .items
-            .iter()
-            .find(|item| item.id == id && !state.deleting.contains(&id))
-            .cloned()
-            .ok_or_else(ApiError::missing)?
-    };
+    let item = find_item(&manager, id).await?;
     let media = item.mime.starts_with("video/")
         || item.mime.starts_with("audio/")
         || (item.mime.starts_with("image/") && item.mime != "image/svg+xml");
@@ -408,7 +618,7 @@ async fn preview_item(
             "Preview is available for images, audio and video.",
         ));
     }
-    streaming::file_response(manager, peer, item, headers, method, true, None).await
+    streaming::file_response(manager, peer, item, headers, method, true, query.request).await
 }
 
 async fn download_all(
@@ -535,7 +745,7 @@ pub async fn start_on(manager: Manager, override_ip: Option<Ipv4Addr>) -> anyhow
                     .peers
                     .values()
                     .filter(|peer| {
-                        peer.expires <= auth::unix_now()
+                        !peer.alive()
                             && !state.transfers.iter().any(|transfer| {
                                 transfer.peer_id == peer.id
                                     && transfer.status.load(Ordering::Acquire) == 0

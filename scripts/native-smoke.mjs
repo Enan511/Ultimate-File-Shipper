@@ -3,7 +3,7 @@
 import { chromium, request, expect } from '@playwright/test';
 import { spawn, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtemp, writeFile, rm, access } from 'node:fs/promises';
+import { mkdtemp, mkdir, copyFile, writeFile, rm, access } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve, basename, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,6 +23,9 @@ await access(executable);
 const fixture = await mkdtemp(join(tmpdir(), 'ufs-native-smoke-'));
 const samplePath = join(fixture, 'UFS smoke sample.bin'),
   picturePath = join(fixture, 'UFS smoke preview.png');
+const moviesPath = join(fixture, 'UFS smoke movies');
+await mkdir(moviesPath);
+await copyFile(join(root, 'tests/fixtures/clip.webm'), join(moviesPath, 'Smoke film.webm'));
 await writeFile(samplePath, Buffer.alloc(6 * 1024 * 1024, 42));
 await writeFile(
   picturePath,
@@ -41,7 +44,7 @@ const child = spawn(executable, [], {
   windowsHide: true,
   stdio: 'ignore',
 });
-let browser, page, originalSettings;
+let browser, page, originalSettings, movieFolder;
 const checkpoint = (message) => console.log(`PASS ${message}`);
 try {
   await expect
@@ -97,6 +100,19 @@ try {
     )
     .toBe(true);
   checkpoint('native file entry and explicit source-deletion confirmation');
+  // The folder picker is a native dialog, so the same command is called directly.
+  await page.evaluate(
+    (paths) => window.__TAURI_INTERNALS__.invoke('add_library_folders', { paths }),
+    [moviesPath],
+  );
+  movieFolder = (await snapshot()).library.roots.find((root) => root.name === 'UFS smoke movies');
+  expect(movieFolder.movies).toBe(1);
+  await page.locator('nav').getByRole('button', { name: 'Movies', exact: true }).click();
+  await expect(page.getByRole('listitem').filter({ hasText: 'UFS smoke movies' })).toContainText(
+    '1 movie',
+  );
+  await page.screenshot({ path: join(root, 'artifacts/native-movies.png') });
+  checkpoint('movie folder registration and scan');
   await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
   await page.getByRole('button', { name: 'Start server', exact: true }).click();
   await expect.poll(async () => (await snapshot()).server.online, { timeout: 15_000 }).toBe(true);
@@ -108,6 +124,11 @@ try {
   const download = await client.get(`/api/download/${sample.id}`);
   expect(download.status()).toBe(200);
   expect((await download.body()).length).toBe(6 * 1024 * 1024);
+  const library = await (await client.get('/api/library')).json();
+  const film = library.movies.find((movie) => movie.name === 'Smoke film.webm');
+  const stream = await client.get(`/api/preview/${film.id}`, { headers: { Range: 'bytes=0-3' } });
+  expect(stream.status()).toBe(206);
+  expect((await stream.body()).toString('hex')).toBe('1a45dfa3');
   const transferId = download.headers()['x-ufs-transfer-id'];
   await expect
     .poll(
@@ -140,7 +161,8 @@ try {
   for (let index = 0; index < 4; index++) {
     const dismiss = page.getByRole('button', { name: 'Dismiss notification' }).first();
     if (!(await dismiss.count())) break;
-    await dismiss.click();
+    // Notifications also leave on their own, possibly in the middle of this click.
+    await dismiss.click({ timeout: 2000 }).catch(() => {});
   }
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({ path: join(root, 'artifacts/native-dashboard.png'), fullPage: true });
@@ -199,13 +221,18 @@ try {
 } finally {
   if (page) {
     await page
-      .evaluate(async (settings) => {
-        await window.__TAURI_INTERNALS__.invoke('stop_server');
-        const state = await window.__TAURI_INTERNALS__.invoke('get_snapshot');
-        for (const item of state.items)
-          await window.__TAURI_INTERNALS__.invoke('remove_item', { id: item.id });
-        if (settings) await window.__TAURI_INTERNALS__.invoke('update_settings', { settings });
-      }, originalSettings)
+      .evaluate(
+        async ([settings, folder]) => {
+          await window.__TAURI_INTERNALS__.invoke('stop_server');
+          const state = await window.__TAURI_INTERNALS__.invoke('get_snapshot');
+          for (const item of state.items)
+            await window.__TAURI_INTERNALS__.invoke('remove_item', { id: item.id });
+          if (folder)
+            await window.__TAURI_INTERNALS__.invoke('remove_library_folder', { id: folder });
+          if (settings) await window.__TAURI_INTERNALS__.invoke('update_settings', { settings });
+        },
+        [originalSettings, movieFolder?.id],
+      )
       .catch(() => {});
     await browser?.close().catch(() => {});
   }

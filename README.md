@@ -22,6 +22,14 @@ Keep the executable, WebView2 loader, tunnel helper, and notices together. Windo
 
 Standard links ask for a PIN. Optional smart links include it in the URL fragment for trusted recipients.
 
+## Stream your movies
+
+1. Open **Movies**, choose your movie folders, and start the server.
+2. Open the sharing link on a phone, tablet, TV browser, or computer and enter the PIN.
+3. Search or browse, then tap **Stream** or **Download**. Use **Open in VLC** for formats the browser cannot play.
+
+UFS sends original files and does not convert them. Browsers usually play MP4 and WebM; many MKV, AVI, and WMV files need VLC on the receiving device.
+
 ## Features
 
 | Sharing engine                                   | Desktop and receiver                             |

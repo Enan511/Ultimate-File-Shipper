@@ -1348,3 +1348,58 @@ body {
     max-width: calc(100vw - 110px);
   }
 }
+
+/* Movie folders */
+.movies-actions {
+  display: flex;
+  gap: 10px;
+}
+.movie-folders {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.movie-folders li {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  padding: 20px 26px;
+  border-bottom: 1px solid #ffffff06;
+}
+.movie-folders li > div {
+  flex: 1;
+  min-width: 0;
+}
+.movie-folders .file-size {
+  text-align: right;
+  white-space: nowrap;
+}
+.movie-folders .file-size small {
+  display: block;
+}
+.folder-missing {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  color: #e5b976;
+}
+.movies-empty {
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  padding: 80px 24px;
+  text-align: center;
+  color: #7aaba1;
+}
+.movies-empty h3 {
+  margin: 6px 0 0;
+  font-size: 20px;
+  font-weight: 500;
+  color: #d0dbe8;
+}
+.movies-empty p {
+  margin: 0 0 12px;
+  font-size: 14px;
+  color: #8ca1b0;
+}

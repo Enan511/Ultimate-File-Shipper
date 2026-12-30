@@ -14,6 +14,9 @@ test('dashboard navigation, settings, and keyboard file entry', async ({ page })
   await expect(page.getByRole('combobox', { name: 'Network adapter', exact: true })).toHaveCount(0);
   await page.evaluate(() => document.fonts.ready);
   await page.screenshot({ path: 'artifacts/dashboard-preview.png', fullPage: true });
+  await page.getByRole('button', { name: 'Movies', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Choose movie folders' })).toBeVisible();
+  await page.screenshot({ path: 'artifacts/movies-preview.png', fullPage: true });
   await page.getByRole('button', { name: 'Shared files', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Ready to ship.' })).toBeVisible();
   await page.getByRole('button', { name: 'Active transfers', exact: true }).click();
@@ -63,6 +66,7 @@ test('phone unlock, image preview, native downloads, ZIP and live progress', asy
   expect(
     (await context.cookies()).some((cookie) => cookie.name === 'ufs_session' && cookie.httpOnly),
   ).toBe(true);
+  await page.getByRole('button', { name: /^Shared files/ }).click();
   const imageCard = page
     .locator('article.file')
     .filter({ has: page.getByRole('heading', { name: 'Preview.png', exact: true }) });
@@ -165,6 +169,7 @@ test.describe('one tap, one transfer', () => {
         });
       });
       await page.goto(host);
+      await page.getByRole('button', { name: /^Shared files/ }).click();
       const button = page.getByRole('button', { name: 'Download Holiday film.bin', exact: true });
       const event = page.waitForEvent('download');
       await button.click();
@@ -181,6 +186,75 @@ test.describe('one tap, one transfer', () => {
     } finally {
       await browser.close();
     }
+  });
+
+  test('movies can be searched, streamed, sought and downloaded', async ({ browser }) => {
+    const context = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      storageState: session,
+    });
+    const page = await context.newPage();
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    await page.addInitScript(() => {
+      Object.defineProperty(window, 'showSaveFilePicker', { value: undefined, configurable: true });
+    });
+    await page.goto(host);
+    const cards = page.locator('#movies .movie');
+    await expect(cards).toHaveCount(60);
+    await expect(page.locator('#file-summary')).toContainText('74 movies');
+    await page.getByRole('button', { name: 'Show more' }).click();
+    await expect(cards).toHaveCount(74);
+    await page.getByLabel('Folder', { exact: true }).selectOption({ label: 'Movies' });
+    await expect(cards.locator('h2')).toHaveText([
+      'Harbor 2',
+      'Harbor 10',
+      'Old Tape',
+      'Sunrise (2020)',
+    ]);
+    await expect(cards.first()).toContainText('Movies › Trilogy');
+    await page.screenshot({ path: 'artifacts/receiver-movies.png', fullPage: true });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+    await page.getByRole('searchbox', { name: 'Search movies' }).fill('sun 2020');
+    await expect(cards).toHaveCount(1);
+    await page.getByRole('button', { name: 'Stream Sunrise (2020)' }).click();
+    const video = page.locator('#preview video');
+    const state = () =>
+      video.evaluate((node: HTMLVideoElement) => [node.videoWidth, Math.round(node.duration)]);
+    await expect.poll(state).toEqual([160, 20]);
+    await video.evaluate(async (node: HTMLVideoElement) => {
+      node.muted = true;
+      node.currentTime = 15;
+      await node.play();
+    });
+    await expect
+      .poll(() => video.evaluate((node: HTMLVideoElement) => node.currentTime))
+      .toBeGreaterThan(15.5);
+    await expect(page.getByRole('button', { name: 'Open in VLC' })).toBeVisible();
+    await page.screenshot({ path: 'artifacts/receiver-stream.png' });
+    const playlist = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Open in VLC' }).click();
+    const list = await readFile((await (await playlist).path())!, 'utf8');
+    const link = list.split('\n').find((line) => line.startsWith('http'))!;
+    // A media player has no cookies.
+    const player = await fetch(link, { headers: { Range: 'bytes=0-3' } });
+    expect(player.status).toBe(206);
+    expect(Buffer.from(await player.arrayBuffer()).toString('hex')).toBe('1a45dfa3');
+    await page.getByRole('button', { name: 'Close preview' }).click();
+    const event = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Download Sunrise (2020)' }).click();
+    const download = await event;
+    expect(download.suggestedFilename()).toBe('Sunrise (2020).webm');
+    expect(await readFile((await download.path())!)).toEqual(
+      await readFile('tests/fixtures/clip.webm'),
+    );
+    await page.getByRole('searchbox', { name: 'Search movies' }).fill('old tape');
+    await page.getByRole('button', { name: 'Stream Old Tape' }).click();
+    await expect(page.locator('.preview-error')).toContainText('Open it in VLC or download it');
+    expect(errors).toEqual([]);
+    await context.close();
   });
 
   test('swiping a file starts one download, and a short swipe springs back', async ({
@@ -201,6 +275,7 @@ test.describe('one tap, one transfer', () => {
     let downloads = 0;
     page.on('download', () => downloads++);
     await page.goto(host);
+    await page.getByRole('button', { name: /^Shared files/ }).click();
     const card = page
       .locator('article.file')
       .filter({ has: page.getByRole('heading', { name: 'Delivery notes.txt', exact: true }) });
@@ -227,7 +302,10 @@ test.describe('one tap, one transfer', () => {
     const event = page.waitForEvent('download');
     await swipe(180, 'artifacts/receiver-swipe.png');
     expect((await event).suggestedFilename()).toBe('Delivery notes.txt');
-    await expect(page.locator('#activity .transfer')).toHaveCount(1);
+    // Earlier tests share this sign-in, so only count rows for this file.
+    await expect(
+      page.locator('#activity .transfer').filter({ hasText: 'Delivery notes.txt' }),
+    ).toHaveCount(1);
     expect(downloads).toBe(1);
     expect(errors).toEqual([]);
     await context.close();

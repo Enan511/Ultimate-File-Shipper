@@ -8,6 +8,7 @@ async fn main() -> anyhow::Result<()> {
         .init();
     let manager = Manager::new(None);
     let mut paths = Vec::new();
+    let mut library = Vec::new();
     let mut bind = Ipv4Addr::LOCALHOST;
     let mut args = std::env::args().skip(1);
     let mut settings = manager.state.read().await.settings.clone();
@@ -26,9 +27,13 @@ async fn main() -> anyhow::Result<()> {
                     .ok_or_else(|| anyhow::anyhow!("--port requires a number"))?
                     .parse()?
             }
+            "--library" => library.push(
+                args.next()
+                    .ok_or_else(|| anyhow::anyhow!("--library requires a folder"))?,
+            ),
             "--global" => settings.mode = ufs::state::NetworkMode::Global,
             "--help" => {
-                println!("ufs-server [--bind 127.0.0.1] [--port 8080] [--global] [absolute paths…]\nSet UFS_PIN to a 4–6 digit PIN or an 8–128 character password. No files are shared by default.");
+                println!("ufs-server [--bind 127.0.0.1] [--port 8080] [--global] [--library folder]… [absolute paths…]\nSet UFS_PIN to a 4–6 digit PIN or an 8–128 character password. No files are shared by default.");
                 return Ok(());
             }
             _ if arg.starts_with("--") => anyhow::bail!("Unknown option {arg}"),
@@ -38,6 +43,9 @@ async fn main() -> anyhow::Result<()> {
     manager.update_settings(settings).await?;
     if !paths.is_empty() {
         manager.add_paths(paths).await?;
+    }
+    if !library.is_empty() {
+        manager.add_library_folders(library).await?;
     }
     server::start_on(manager.clone(), Some(bind)).await?;
     let snapshot = manager.snapshot().await;

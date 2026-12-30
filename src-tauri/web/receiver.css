@@ -584,6 +584,96 @@ dialog::backdrop {
     animation: none !important;
   }
 }
+/* Movie library */
+.views {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px;
+  margin-bottom: 24px;
+  background: #141922;
+  border: 1px solid #ffffff0d;
+  border-radius: 12px;
+}
+.views button {
+  background: none;
+  border: 0;
+  border-radius: 8px;
+  color: #9ca7b8;
+  font-size: 13px;
+  padding: 11px 16px;
+}
+.views button[aria-pressed='true'] {
+  background: #222a38;
+  color: #fff;
+}
+.views span {
+  color: #8792a4;
+  font-size: 11px;
+  margin-left: 5px;
+}
+.movie-tools {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 20px;
+}
+.movie-tools input,
+.movie-tools select {
+  background: #141922;
+  border: 1px solid #2a303e;
+  border-radius: 8px;
+  color: #edf1f6;
+  font: inherit;
+  /* Smaller text makes iOS zoom in when the field is focused. */
+  font-size: 16px;
+  padding: 12px 14px;
+  min-width: 0;
+}
+.movie-tools input {
+  flex: 1;
+}
+.movie-tools select {
+  max-width: 220px;
+}
+.movie-tools select:focus-visible {
+  outline: 2px solid #00f59b;
+  outline-offset: 2px;
+}
+.movie .place {
+  margin-top: 5px;
+  overflow-wrap: anywhere;
+}
+.more {
+  display: block;
+  margin: 20px auto 0;
+}
+.external {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 0 20px 20px;
+}
+.external p {
+  font-size: 12px;
+  line-height: 1.6;
+  color: #9ca7b8;
+  margin: 0;
+}
+.external button {
+  flex-shrink: 0;
+}
+@media (max-width: 650px) {
+  .movie-tools {
+    flex-wrap: wrap;
+  }
+  .movie-tools input {
+    flex-basis: 100%;
+  }
+  .movie-tools select {
+    flex: 1;
+    max-width: none;
+  }
+}
 .selected-file {
   border-color: #00f59b60;
   box-shadow: 0 0 0 1px #00f59b14;

@@ -25,6 +25,7 @@ export const initialSnapshot: Snapshot = {
     lastError: null,
   },
   items: [],
+  library: { roots: [], scanning: false },
   interfaces: [],
   peers: [],
   transfers: [],
