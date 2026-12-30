@@ -6,7 +6,7 @@ use crate::{
 };
 use axum::{
     body::Body,
-    extract::{ConnectInfo, DefaultBodyLimit, Path, State},
+    extract::{ConnectInfo, DefaultBodyLimit, Path, Query, State},
     http::{header, HeaderMap, Method, Request, StatusCode},
     middleware::{self, Next},
     response::{Html, IntoResponse, Response},
@@ -348,14 +348,22 @@ async fn activity(
     let state = manager.state.read().await;
     let transfers: Vec<_> = state.transfers.iter().filter(|transfer| transfer.peer_id == peer.id).map(|transfer| {
         let view = transfer.view();
-        json!({ "id": view.id, "name": view.name, "total": view.total, "bytes": view.bytes, "status": view.status, "speedBps": view.speed_bps, "etaSeconds": view.eta_seconds, "preview": view.preview, "requiresConfirmation": view.requires_confirmation, "confirmed": view.confirmed })
+        json!({ "id": view.id, "request": transfer.request, "name": view.name, "total": view.total, "bytes": view.bytes, "status": view.status, "speedBps": view.speed_bps, "etaSeconds": view.eta_seconds, "preview": view.preview, "requiresConfirmation": view.requires_confirmation, "confirmed": view.confirmed })
     }).collect();
     Ok(Json(json!({ "transfers": transfers })))
+}
+
+/// Browsers may turn one tap into several HTTP requests. The page tags each tap,
+/// so all of them are tracked as a single transfer.
+#[derive(Deserialize)]
+struct DownloadQuery {
+    request: Option<Uuid>,
 }
 
 async fn download_item(
     State(manager): State<Manager>,
     Path(id): Path<Uuid>,
+    Query(query): Query<DownloadQuery>,
     headers: HeaderMap,
     method: Method,
 ) -> Result<Response, ApiError> {
@@ -370,9 +378,9 @@ async fn download_item(
             .ok_or_else(ApiError::missing)?
     };
     if item.is_directory {
-        archive::response(manager, peer, vec![item], method).await
+        archive::response(manager, peer, vec![item], method, query.request).await
     } else {
-        streaming::file_response(manager, peer, item, headers, method, false).await
+        streaming::file_response(manager, peer, item, headers, method, false, query.request).await
     }
 }
 
@@ -400,11 +408,12 @@ async fn preview_item(
             "Preview is available for images, audio and video.",
         ));
     }
-    streaming::file_response(manager, peer, item, headers, method, true).await
+    streaming::file_response(manager, peer, item, headers, method, true, None).await
 }
 
 async fn download_all(
     State(manager): State<Manager>,
+    Query(query): Query<DownloadQuery>,
     headers: HeaderMap,
     method: Method,
 ) -> Result<Response, ApiError> {
@@ -418,7 +427,7 @@ async fn download_all(
             .cloned()
             .collect()
     };
-    archive::response(manager, peer, items, method).await
+    archive::response(manager, peer, items, method, query.request).await
 }
 
 async fn acknowledge(

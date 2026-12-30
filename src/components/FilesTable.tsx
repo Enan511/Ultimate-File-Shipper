@@ -12,7 +12,9 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import { useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import { FileGlyph } from './ui';
+import { Swap } from './motion';
 import { formatBytes } from '../lib/format';
 import type { SharedItem } from '../types';
 
@@ -109,80 +111,95 @@ export default function FilesTable({
               </tr>
             </thead>
             <tbody>
-              {visible.map((item) => (
-                <tr key={item.id}>
-                  <td>
-                    <div className="file-cell">
-                      <FileGlyph item={item} />
-                      <div>
-                        <span className="file-name" title={item.name}>
-                          {item.name}
-                          {item.isDirectory && <span className="zip-label">ZIP</span>}
-                        </span>
-                        <span className="file-path" title={item.sourcePath}>
-                          {item.sourcePath}
-                        </span>
+              <AnimatePresence initial={false}>
+                {visible.map((item) => (
+                  <motion.tr
+                    key={item.id}
+                    className="file-row"
+                    initial={{ opacity: 0, x: -14 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: 28 }}
+                    transition={{ duration: 0.2 }}
+                  >
+                    <td>
+                      <div className="file-cell">
+                        <FileGlyph item={item} />
+                        <div>
+                          <span className="file-name" title={item.name}>
+                            {item.name}
+                            {item.isDirectory && <span className="zip-label">ZIP</span>}
+                          </span>
+                          <span className="file-path" title={item.sourcePath}>
+                            {item.sourcePath}
+                          </span>
+                        </div>
                       </div>
-                    </div>
-                  </td>
-                  <td className="file-size">
-                    {formatBytes(item.size)}
-                    <small>
-                      {item.isDirectory
-                        ? `${item.fileCount} files`
-                        : item.name.includes('.')
-                          ? item.name.split('.').pop()?.toUpperCase()
-                          : 'FILE'}
-                    </small>
-                  </td>
-                  <td>
-                    <button
-                      className={`preserve-button ${item.deleteAfter ? 'armed' : ''}`}
-                      disabled={busy}
-                      onClick={() => onDelete(item)}
-                      title={
-                        item.deleteAfter
-                          ? 'Disable deletion after saved download'
-                          : 'Configure deletion after saved download'
-                      }
-                    >
-                      {item.deleteAfter ? <AlertTriangle size={13} /> : <ShieldCheck size={13} />}
-                      {item.deleteAfter ? 'Delete after save' : 'Keep original'}
-                    </button>
-                  </td>
-                  <td>
-                    <div className="row-actions">
+                    </td>
+                    <td className="file-size">
+                      {formatBytes(item.size)}
+                      <small>
+                        {item.isDirectory
+                          ? `${item.fileCount} files`
+                          : item.name.includes('.')
+                            ? item.name.split('.').pop()?.toUpperCase()
+                            : 'FILE'}
+                      </small>
+                    </td>
+                    <td>
                       <button
-                        className="icon-button"
-                        disabled={!online || busy}
-                        onClick={() => onCopy(item)}
-                        aria-label={`Copy link for ${item.name}`}
-                        title="Copy standard link"
-                      >
-                        <Copy size={15} />
-                      </button>
-                      <button
-                        className="icon-button qr-action"
-                        disabled={!online || busy}
-                        onClick={() => onShare(item)}
-                        aria-label={`Share ${item.name}`}
-                        title="Show QR code and sharing options"
-                      >
-                        <QrCode size={15} />
-                      </button>
-                      <button
-                        className="icon-button remove"
+                        className={`preserve-button ${item.deleteAfter ? 'armed' : ''}`}
                         disabled={busy}
-                        onClick={() => onRemove(item)}
-                        aria-label={`Remove share ${item.name}`}
-                        title="Remove from sharing"
+                        onClick={() => onDelete(item)}
+                        title={
+                          item.deleteAfter
+                            ? 'Disable deletion after saved download'
+                            : 'Configure deletion after saved download'
+                        }
                       >
-                        <Trash2 size={15} />
+                        <Swap id={item.deleteAfter ? 'armed' : 'safe'}>
+                          {item.deleteAfter ? (
+                            <AlertTriangle size={13} />
+                          ) : (
+                            <ShieldCheck size={13} />
+                          )}
+                        </Swap>
+                        {item.deleteAfter ? 'Delete after save' : 'Keep original'}
                       </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
+                    </td>
+                    <td>
+                      <div className="row-actions">
+                        <button
+                          className="icon-button"
+                          disabled={!online || busy}
+                          onClick={() => onCopy(item)}
+                          aria-label={`Copy link for ${item.name}`}
+                          title="Copy standard link"
+                        >
+                          <Copy size={15} />
+                        </button>
+                        <button
+                          className="icon-button qr-action"
+                          disabled={!online || busy}
+                          onClick={() => onShare(item)}
+                          aria-label={`Share ${item.name}`}
+                          title="Show QR code and sharing options"
+                        >
+                          <QrCode size={15} />
+                        </button>
+                        <button
+                          className="icon-button remove"
+                          disabled={busy}
+                          onClick={() => onRemove(item)}
+                          aria-label={`Remove share ${item.name}`}
+                          title="Remove from sharing"
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      </div>
+                    </td>
+                  </motion.tr>
+                ))}
+              </AnimatePresence>
             </tbody>
           </table>
           {visible.length === 0 && <div className="no-results">No files match your search.</div>}

@@ -522,3 +522,125 @@ async fn guessing_cross_origin_and_rebinding_are_rejected() {
         );
     }
 }
+
+async fn open(router: &Router, uri: &str, cookie: &str, range: Option<&str>) -> Response<Body> {
+    let mut request = request(Method::GET, uri, Some(cookie));
+    if let Some(range) = range {
+        request = request.header(header::RANGE, range);
+    }
+    let response = router
+        .clone()
+        .oneshot(request.body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert!(response.status().is_success());
+    response
+}
+async fn read_at_least(body: &mut Body, count: usize) {
+    let mut read = 0;
+    while read < count {
+        read += body
+            .frame()
+            .await
+            .unwrap()
+            .unwrap()
+            .into_data()
+            .unwrap()
+            .len();
+    }
+}
+
+/// Chrome on Android opens three requests for one download and drops the first two
+/// as soon as they reach the next slice.
+#[tokio::test]
+async fn parallel_requests_from_one_tap_are_a_single_completed_transfer() {
+    let (manager, router, dir) = setup().await;
+    let slice = 1024 * 1024;
+    let item = add(&manager, &dir, "movie.bin", &vec![7; 3 * slice]).await;
+    manager
+        .set_delete(
+            item.id,
+            true,
+            Some(item.source_path.to_string_lossy().into_owned()),
+        )
+        .await
+        .unwrap();
+    let mut events = manager.events.subscribe();
+    let cookie = login(&router).await;
+    let uri = format!("/api/download/{}?request={}", item.id, uuid::Uuid::new_v4());
+    let first = open(&router, &uri, &cookie, None).await;
+    let id = first.headers()["x-ufs-transfer-id"]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let mut first = first.into_body();
+    read_at_least(&mut first, 1).await;
+    let second = open(&router, &uri, &cookie, Some(&format!("bytes={slice}-"))).await;
+    let third = open(
+        &router,
+        &uri,
+        &cookie,
+        Some(&format!("bytes={}-", 2 * slice)),
+    )
+    .await;
+    assert_eq!(second.headers()["x-ufs-transfer-id"], id.as_str());
+    assert_eq!(third.headers()["x-ufs-transfer-id"], id.as_str());
+    let mut second = second.into_body();
+    // Overshoot each boundary: overlapping bytes must only count once.
+    read_at_least(&mut first, slice).await;
+    drop(first);
+    read_at_least(&mut second, slice + 1).await;
+    drop(second);
+    assert_eq!(bytes(third).await.len(), slice);
+    let transfer = finished(&manager, &id).await;
+    assert_eq!(transfer.status.load(Ordering::Acquire), 1);
+    assert_eq!(transfer.bytes.load(Ordering::Relaxed), item.size);
+    assert_eq!(*transfer.eligible.lock().unwrap(), vec![item.id]);
+    assert_eq!(manager.state.read().await.transfers.len(), 1);
+    assert!(events.try_recv().is_ok());
+    assert!(events.try_recv().is_err(), "one delivery, one notification");
+}
+
+#[tokio::test]
+async fn browser_handoffs_and_resumes_keep_one_transfer_but_real_cancels_show() {
+    let (manager, router, dir) = setup().await;
+    let size = 2 * 1024 * 1024;
+    let item = add(&manager, &dir, "handoff.bin", &vec![9; size]).await;
+    let cookie = login(&router).await;
+    let uri = format!("/api/download/{}?request={}", item.id, uuid::Uuid::new_v4());
+    // A probe is dropped, then the download manager starts over from byte zero.
+    let mut probe = open(&router, &uri, &cookie, None).await.into_body();
+    read_at_least(&mut probe, size / 2).await;
+    drop(probe);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    {
+        let state = manager.state.read().await;
+        assert_eq!(state.transfers[0].status.load(Ordering::Acquire), 0);
+    }
+    let mut body = open(&router, &uri, &cookie, None).await.into_body();
+    read_at_least(&mut body, 1).await;
+    let state = manager.state.read().await;
+    let transfer = state.transfers[0].clone();
+    assert_eq!(state.transfers.len(), 1);
+    drop(state);
+    assert!(
+        transfer.bytes.load(Ordering::Relaxed) < size as u64 / 2,
+        "a restart must not inherit the probe's bytes"
+    );
+    // Abandoning it for real is reported once the handoff window passes.
+    drop(body);
+    tokio::time::sleep(Duration::from_millis(3600)).await;
+    assert_eq!(transfer.status.load(Ordering::Acquire), 2);
+    // Resuming later revives the same transfer and finishes it.
+    let offset = transfer.bytes.load(Ordering::Relaxed);
+    let rest = open(&router, &uri, &cookie, Some(&format!("bytes={offset}-"))).await;
+    assert_eq!(transfer.status.load(Ordering::Acquire), 0);
+    bytes(rest).await;
+    finished(&manager, &transfer.id.to_string()).await;
+    assert_eq!(transfer.status.load(Ordering::Acquire), 1);
+    // A second tap is a different delivery.
+    let again =
+        uri.split('?').next().unwrap().to_owned() + &format!("?request={}", uuid::Uuid::new_v4());
+    bytes(open(&router, &again, &cookie, None).await).await;
+    assert_eq!(manager.state.read().await.transfers.len(), 2);
+}

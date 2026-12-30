@@ -273,10 +273,20 @@ input[type='checkbox'] {
   gap: 14px;
 }
 .file {
+  position: relative;
+  display: flex;
   border: 1px solid #ffffff0c;
   border-radius: 14px;
+  overflow: hidden;
+}
+.file-body {
+  position: relative;
+  flex: 1;
+  min-width: 0;
   padding: 22px;
-  background: linear-gradient(120deg, #181e29b0, #11161eb0);
+  background: linear-gradient(120deg, #151b25, #10151d);
+  touch-action: pan-y;
+  transition: transform 0.45s cubic-bezier(0.2, 1.5, 0.4, 1);
 }
 .file-icon {
   display: grid;
@@ -357,7 +367,8 @@ input[type='checkbox'] {
   gap: 15px;
   font-size: 12px;
 }
-.transfer-line > span:first-child {
+.transfer-line > .transfer-name {
+  flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -369,22 +380,24 @@ input[type='checkbox'] {
   color: #748196;
   margin-top: 10px;
 }
-.transfer progress {
-  width: 100%;
-  height: 3px;
-  appearance: none;
+.bar {
+  height: 4px;
   margin-top: 14px;
-  border: 0;
   background: #232b39;
   border-radius: 5px;
+  overflow: hidden;
 }
-.transfer progress::-webkit-progress-bar {
-  background: #232b39;
-  border-radius: 5px;
-}
-.transfer progress::-webkit-progress-value {
+.bar > i {
+  position: relative;
+  display: block;
+  height: 100%;
   background: #00f59b;
   border-radius: 5px;
+  transform: scaleX(0);
+  transform-origin: left;
+  transition:
+    transform 1.5s linear,
+    background 0.3s;
 }
 .transfer button {
   margin-top: 12px;
@@ -527,6 +540,7 @@ dialog::backdrop {
     line-height: 1.2;
   }
   .page-heading .subtle {
+    flex-shrink: 0;
     padding: 10px;
     white-space: nowrap;
     font-size: 10px;
@@ -539,7 +553,7 @@ dialog::backdrop {
   .files {
     grid-template-columns: 1fr;
   }
-  .file {
+  .file-body {
     padding: 18px;
   }
   footer {
@@ -564,9 +578,415 @@ dialog::backdrop {
     scroll-behavior: auto !important;
     transition: none !important;
   }
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+  }
 }
 .selected-file {
   border-color: #00f59b60;
   box-shadow: 0 0 0 1px #00f59b14;
-  background: linear-gradient(120deg, #15352b55, #11161eb0);
+}
+.selected-file .file-body {
+  background: linear-gradient(120deg, #122620, #10151d);
+}
+
+/* Touch response */
+button {
+  position: relative;
+  overflow: hidden;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.primary,
+.subtle,
+.icon-button {
+  transition:
+    filter 0.2s,
+    background 0.2s,
+    color 0.2s,
+    transform 0.35s cubic-bezier(0.2, 1.8, 0.4, 1);
+}
+button:not(:disabled):active {
+  transform: scale(0.955);
+  transition-duration: 0.2s, 0.2s, 0.2s, 0.08s;
+}
+.ripple {
+  position: absolute;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.2;
+  pointer-events: none;
+  animation: ripple 0.55s ease-out forwards;
+}
+@keyframes ripple {
+  from {
+    transform: scale(0);
+  }
+  to {
+    transform: scale(1);
+    opacity: 0;
+  }
+}
+
+/* Swipe to download */
+.swipe-hint {
+  display: none;
+  font-size: 11px;
+  color: #8792a4;
+  margin: 0 0 14px;
+}
+@media (pointer: coarse) {
+  .swipe-hint {
+    display: block;
+  }
+}
+.swipe-lane {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  width: 104px;
+  align-items: center;
+  color: #00f59b;
+  font-size: 11px;
+  font-weight: 600;
+  visibility: hidden;
+}
+.swiping,
+.nudge {
+  background: #0d2a21;
+  transition: background 0.15s;
+}
+.swiping .swipe-lane,
+.nudge .swipe-lane {
+  visibility: visible;
+}
+.swiping .file-body {
+  transition: none;
+}
+.swipe-arrow {
+  font-size: 24px;
+  line-height: 1;
+  transition: transform 0.3s cubic-bezier(0.2, 2, 0.4, 1);
+}
+.armed {
+  background: #00f59b;
+}
+.armed .swipe-lane {
+  color: #09251c;
+}
+.armed .swipe-arrow {
+  transform: translateY(3px) scale(1.35);
+}
+.nudge .file-body {
+  animation: nudge 1s 0.9s ease-in-out;
+}
+@keyframes nudge {
+  35% {
+    transform: translateX(34px);
+  }
+  60% {
+    transform: translateX(0);
+  }
+  75% {
+    transform: translateX(9px);
+  }
+}
+
+/* Download button states */
+.download {
+  gap: 9px;
+}
+.download > .fill {
+  position: absolute;
+  inset: 0;
+  background: #00f59b;
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 1.5s linear;
+}
+.download > .button-icon,
+.download > .button-label {
+  position: relative;
+  font-variant-numeric: tabular-nums;
+}
+.download .button-icon {
+  display: inline-block;
+}
+.download[data-phase='starting'] .button-icon {
+  animation: drop 0.7s ease-in infinite;
+}
+.download[data-phase='active'],
+.download[data-phase='streaming'] {
+  background: #0a7d55;
+  color: #fff;
+  text-shadow: 0 1px 3px #0009;
+}
+.download[data-phase='active'] > .fill,
+.download[data-phase='streaming'] > .fill {
+  background: #00b374;
+}
+.download[data-phase='streaming'] > .fill {
+  animation: breathe 1.4s ease-in-out infinite;
+}
+.download[data-phase='done'] > .fill {
+  transition-duration: 0.3s;
+}
+.download[data-phase='stopped'] {
+  background: #3a2329;
+  color: #ffb3b7;
+}
+.pop {
+  animation: pop 0.45s cubic-bezier(0.2, 1.8, 0.4, 1);
+}
+@keyframes drop {
+  from {
+    transform: translateY(-110%);
+    opacity: 0;
+  }
+  45% {
+    transform: none;
+    opacity: 1;
+  }
+  to {
+    transform: translateY(110%);
+    opacity: 0;
+  }
+}
+@keyframes breathe {
+  50% {
+    opacity: 0.35;
+  }
+}
+@keyframes pop {
+  from {
+    transform: scale(0.2) rotate(-25deg);
+    opacity: 0;
+  }
+}
+
+/* Arrivals and state changes */
+.enter {
+  animation: rise 0.5s cubic-bezier(0.2, 0.9, 0.3, 1) backwards;
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(18px) scale(0.98);
+  }
+}
+.file::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  background: linear-gradient(100deg, transparent 30%, #00f59b45 50%, transparent 70%);
+}
+.delivered::after {
+  animation: sweep 0.9s ease-out;
+}
+@keyframes sweep {
+  from {
+    opacity: 1;
+    transform: translateX(-100%);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(100%);
+  }
+}
+.transfer-glyph {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #00f59b14;
+  color: #00f59b;
+  font-size: 12px;
+}
+.transfer {
+  transition: border-color 0.4s;
+}
+.transfer[data-status='completed'] {
+  border-color: #00f59b2e;
+}
+.transfer[data-status='completed'] .bar > i {
+  transition-duration: 0.35s;
+}
+.transfer[data-status='completed'] .transfer-glyph {
+  background: #00f59b;
+  color: #09251c;
+}
+.transfer[data-status='cancelled'] .transfer-glyph,
+.transfer[data-status='failed'] .transfer-glyph {
+  background: #ff9ba018;
+  color: #ff9ba0;
+}
+.transfer[data-status='cancelled'] .bar > i,
+.transfer[data-status='failed'] .bar > i {
+  background: #8a565c;
+}
+.transfer[data-status='active'] .bar > i::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, #ffffffa0, transparent);
+  animation: shimmer 1.6s ease-in-out infinite;
+}
+.bar.streaming > i {
+  width: 35%;
+  transform: none;
+  transition: none;
+  animation: stream 1.4s ease-in-out infinite alternate;
+}
+@keyframes shimmer {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+@keyframes stream {
+  from {
+    transform: translateX(-20%);
+  }
+  to {
+    transform: translateX(205%);
+  }
+}
+.secure i {
+  transition: background 0.3s;
+  animation: breathe 2.4s ease-in-out infinite;
+}
+.secure.waiting i {
+  background: #e5b976;
+  animation-duration: 0.8s;
+}
+
+/* Unlocking */
+.shackle {
+  transform-origin: 16px 10px;
+  transition: transform 0.35s cubic-bezier(0.2, 1.8, 0.4, 1);
+}
+.opening .shackle {
+  transform: translateY(-3px) rotate(18deg);
+}
+.opening .lock-symbol {
+  background: #00f59b26;
+  box-shadow: 0 0 0 14px #00f59b0a;
+  transition:
+    background 0.3s,
+    box-shadow 0.3s;
+}
+.opening {
+  animation: depart 0.2s 0.24s ease-in forwards;
+}
+@keyframes depart {
+  to {
+    opacity: 0;
+    transform: translateY(-14px) scale(0.98);
+  }
+}
+.shake {
+  animation: shake 0.42s ease-in-out;
+}
+@keyframes shake {
+  20%,
+  60% {
+    transform: translateX(-8px);
+  }
+  40%,
+  80% {
+    transform: translateX(8px);
+  }
+}
+.busy > span:first-of-type {
+  width: 14px;
+  height: 14px;
+  border: 2px solid #09251c40;
+  border-top-color: #09251c;
+  border-radius: 50%;
+  font-size: 0;
+  animation: spin 0.7s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Preview, dialogs, and messages */
+dialog[open] {
+  animation: rise 0.35s cubic-bezier(0.2, 1.2, 0.4, 1);
+}
+dialog[open]::backdrop {
+  animation: fade 0.25s ease-out;
+}
+#preview {
+  transition:
+    transform 0.35s cubic-bezier(0.2, 1.4, 0.4, 1),
+    opacity 0.2s;
+}
+#preview.dragging {
+  transition: none;
+  animation: none;
+}
+.preview-head,
+#preview-content img {
+  touch-action: none;
+}
+#preview-content > * {
+  transition: opacity 0.35s;
+}
+#preview-content.loading > * {
+  opacity: 0;
+}
+#preview-content.loading {
+  background: linear-gradient(100deg, transparent 30%, #ffffff0d 50%, transparent 70%) 0 0 / 250%
+    100%;
+  animation: loading 1.3s linear infinite;
+}
+.preview-error {
+  font-size: 13px;
+  color: #9ca7b8;
+}
+@keyframes loading {
+  from {
+    background-position: 150% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+.toast.entering {
+  animation: toast-in 0.4s cubic-bezier(0.2, 1.5, 0.4, 1);
+}
+.toast.leaving {
+  animation: toast-out 0.2s ease-in forwards;
+}
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 30px) scale(0.94);
+  }
+}
+@keyframes toast-out {
+  to {
+    opacity: 0;
+    transform: translate(-50%, 16px);
+  }
 }

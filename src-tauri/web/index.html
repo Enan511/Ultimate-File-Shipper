@@ -14,7 +14,9 @@
       <a class="brand" href="/" aria-label="Ultimate File Shipper"
         ><span class="brand-mark">u<span>↗</span></span
         ><span>ultimate<span class="dim">fileshipper</span></span></a
-      ><span class="secure"><i></i> Private sharing</span>
+      ><span class="secure" id="connection"
+        ><i></i> <span id="connection-text">Private sharing</span></span
+      >
     </header>
     <main>
       <section id="locked" class="lock-card">
@@ -30,7 +32,8 @@
             stroke-linejoin="round"
           >
             <rect x="5" y="10" width="14" height="11" rx="3" />
-            <path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3" />
+            <path class="shackle" d="M8 10V7a4 4 0 0 1 8 0v3" />
+            <path d="M12 14v3" />
           </svg>
         </div>
         <span class="eyebrow">A LITTLE CLOSER</span>
@@ -68,9 +71,10 @@
         <div class="toolbar">
           <label class="wake"
             ><input id="wake-toggle" type="checkbox" /> Keep screen awake while downloading</label
-          ><button id="download-all" class="primary">↓ Download all (.zip)</button>
+          ><button id="download-all" class="primary"></button>
         </div>
         <p class="wake-note" id="wake-note" role="status"></p>
+        <p class="swipe-hint" id="swipe-hint">Tip: swipe a file to the right to download it.</p>
         <div id="files" class="files"></div>
         <div id="activity-section" hidden>
           <div class="section-heading">

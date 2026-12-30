@@ -35,7 +35,7 @@ Receiver authentication lasts 30 minutes. A new request after expiry requires un
 
 Files stay at their original paths. Removing a share removes access and cancels its active transfers; it does not delete the original.
 
-Individual files support HTTP resume. Folders and **Download all** are ZIP64 streams assembled during the download, without a temporary archive. ZIP length is unknown until finished and ZIP downloads cannot resume. Media previews use browser image/audio/video players; SVG and non-media documents are not previewed inline.
+On a phone, tap **Download** or swipe a file to the right. Individual files support HTTP resume. Folders and **Download all** are ZIP64 streams assembled during the download, without a temporary archive. ZIP length is unknown until finished and ZIP downloads cannot resume. Media previews use browser image/audio/video players; SVG and non-media documents are not previewed inline.
 
 On supported secure browsers, the receiver can choose a destination and stream directly to disk. Other browsers use their normal Downloads manager. The page reports bytes sent by the host; the browser reports saving status. **Keep screen awake** needs a supporting browser and HTTPS or another secure context, so it is disabled on ordinary LAN HTTP.
 

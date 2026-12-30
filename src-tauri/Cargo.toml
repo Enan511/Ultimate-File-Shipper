@@ -21,7 +21,7 @@ tauri-build = { version = "2", features = [], optional = true }
 anyhow = "1"
 async-stream = "0.3"
 async_zip = { version = "0.0.19", features = ["tokio", "deflate"] }
-axum = { version = "0.8", features = ["http1", "json", "tokio"] }
+axum = { version = "0.8", features = ["http1", "json", "query", "tokio"] }
 base64 = "0.22"
 bytes = "1"
 futures-util = { version = "0.3", features = ["io"] }

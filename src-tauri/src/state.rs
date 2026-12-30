@@ -200,8 +200,48 @@ pub struct Coverage {
     pub etag: String,
 }
 
+/// How long an interrupted delivery stays active while a browser hands it to its
+/// download manager or opens the next range request.
+const HANDOFF_GRACE: Duration = Duration::from_secs(3);
+const MAX_SEGMENTS: usize = 1024;
+
+/// Requests and bytes belonging to one delivery. Browsers may split a single tap
+/// into several range requests, or abandon a probe and start again.
+#[derive(Default)]
+struct Delivery {
+    live: usize,
+    /// Bumped by every joining request, so a pending grace timer can tell it is stale.
+    epoch: u64,
+    /// Bumped when a request restarts from the beginning. Older streams stop counting.
+    generation: u64,
+    /// Sorted, disjoint `[start, end)` file offsets handed to the transport.
+    segments: Vec<(u64, u64)>,
+    archive_done: bool,
+    failed: bool,
+}
+
+impl Delivery {
+    fn cover(&mut self, start: u64, end: u64) -> u64 {
+        if self.segments.len() < MAX_SEGMENTS {
+            self.segments.push((start, end));
+            self.segments.sort_unstable();
+            let mut merged: Vec<(u64, u64)> = Vec::with_capacity(self.segments.len());
+            for &(start, end) in &self.segments {
+                match merged.last_mut() {
+                    Some(last) if start <= last.1 => last.1 = last.1.max(end),
+                    _ => merged.push((start, end)),
+                }
+            }
+            self.segments = merged;
+        }
+        self.segments.iter().map(|(start, end)| end - start).sum()
+    }
+}
+
 pub struct Transfer {
     pub id: Uuid,
+    /// Receiver-generated id shared by every request from one tap.
+    pub request: Option<Uuid>,
     pub peer_id: Uuid,
     pub item_ids: Vec<Uuid>,
     pub name: String,
@@ -221,6 +261,8 @@ pub struct Transfer {
     pub confirmed: AtomicBool,
     pub note: StdMutex<Option<String>>,
     samples: StdMutex<VecDeque<(Instant, u64)>>,
+    delivery: StdMutex<Delivery>,
+    announced: AtomicBool,
 }
 
 #[derive(Clone, Serialize)]
@@ -243,6 +285,7 @@ pub struct TransferView {
 }
 
 pub struct TransferPlan {
+    pub request: Option<Uuid>,
     pub name: String,
     pub total: Option<u64>,
     pub preview: bool,
@@ -259,6 +302,7 @@ impl Transfer {
         session_cancel: &CancellationToken,
     ) -> Self {
         let TransferPlan {
+            request,
             name,
             total,
             preview,
@@ -268,6 +312,7 @@ impl Transfer {
         } = plan;
         Self {
             id: Uuid::new_v4(),
+            request,
             peer_id: peer.id,
             item_ids: items.iter().map(|item| item.id).collect(),
             name,
@@ -287,6 +332,52 @@ impl Transfer {
             confirmed: AtomicBool::new(false),
             note: StdMutex::new(None),
             samples: StdMutex::new(VecDeque::from([(Instant::now(), 0)])),
+            delivery: StdMutex::new(Delivery::default()),
+            announced: AtomicBool::new(false),
+        }
+    }
+    fn live(&self) -> usize {
+        self.delivery.lock().expect("delivery lock").live
+    }
+    /// Whether another request from the same tap continues this delivery.
+    fn accepts(&self, other: &Transfer) -> bool {
+        self.request.is_some()
+            && self.request == other.request
+            && self.peer_id == other.peer_id
+            && self.archive == other.archive
+            && self.item_ids == other.item_ids
+            && self.total == other.total
+            && self.coverage.first().map(|c| &c.etag) == other.coverage.first().map(|c| &c.etag)
+            && !self.cancel.is_cancelled()
+            && !self.confirmed.load(Ordering::Acquire)
+    }
+    fn join(&self, restart: bool) -> u64 {
+        let mut delivery = self.delivery.lock().expect("delivery lock");
+        delivery.live += 1;
+        delivery.epoch += 1;
+        delivery.failed = false;
+        if restart {
+            delivery.generation += 1;
+            delivery.segments.clear();
+            delivery.archive_done = false;
+            self.bytes.store(0, Ordering::Relaxed);
+            *self.samples.lock().expect("sample lock") = VecDeque::from([(Instant::now(), 0)]);
+        }
+        delivery.generation
+    }
+    /// Records file bytes for a grouped delivery. Overlapping requests count once.
+    pub fn cover(&self, generation: u64, start: u64, length: u64) {
+        let mut delivery = self.delivery.lock().expect("delivery lock");
+        if delivery.generation == generation {
+            let bytes = delivery.cover(start, start + length);
+            self.bytes.store(bytes, Ordering::Relaxed);
+        }
+    }
+    /// Records streamed bytes that have no file offset, unless a restart replaced them.
+    pub fn count(&self, generation: u64, bytes: u64) {
+        let delivery = self.delivery.lock().expect("delivery lock");
+        if delivery.generation == generation {
+            self.bytes.fetch_add(bytes, Ordering::Relaxed);
         }
     }
     pub fn view(&self) -> TransferView {
@@ -583,7 +674,13 @@ impl Manager {
         Ok(())
     }
 
-    pub async fn register(&self, transfer: Arc<Transfer>) -> Result<()> {
+    /// Tracks a response. Requests from one tap share the first request's transfer;
+    /// the returned generation identifies which bytes still count towards it.
+    pub async fn register(
+        &self,
+        transfer: Arc<Transfer>,
+        restart: bool,
+    ) -> Result<(Arc<Transfer>, u64)> {
         let mut state = self.state.write().await;
         if !state.server.online
             || transfer
@@ -592,6 +689,24 @@ impl Manager {
                 .any(|id| state.deleting.contains(id) || !state.items.iter().any(|i| i.id == *id))
         {
             bail!("This share is no longer available.");
+        }
+        if state
+            .transfers
+            .iter()
+            .map(|transfer| transfer.live())
+            .sum::<usize>()
+            >= 64
+        {
+            bail!("The server is busy. Try again shortly.");
+        }
+        if let Some(existing) = state.transfers.iter().find(|t| t.accepts(&transfer)) {
+            let sources = std::mem::take(&mut *transfer.sources.lock().expect("source lock"));
+            *existing.sources.lock().expect("source lock") = sources;
+            existing.eligible.lock().expect("receipt lock").clear();
+            *existing.note.lock().expect("note lock") = None;
+            let generation = existing.join(restart);
+            existing.status.store(0, Ordering::Release);
+            return Ok((existing.clone(), generation));
         }
         let retained_metadata: usize = state
             .transfers
@@ -610,15 +725,6 @@ impl Manager {
         if retained_metadata > 64 * 1024 * 1024 {
             bail!("Confirm pending folder downloads before creating more archives.");
         }
-        if state
-            .transfers
-            .iter()
-            .filter(|t| t.status.load(Ordering::Acquire) == 0)
-            .count()
-            >= 64
-        {
-            bail!("The server is busy. Try again shortly.");
-        }
         while state.transfers.len() >= 256 {
             let Some(index) = state.transfers.iter().rposition(|t| {
                 t.status.load(Ordering::Acquire) != 0
@@ -628,12 +734,64 @@ impl Manager {
             };
             state.transfers.remove(index);
         }
-        state.transfers.push_front(transfer);
-        Ok(())
+        let generation = transfer.join(false);
+        state.transfers.push_front(transfer.clone());
+        Ok((transfer, generation))
     }
 
-    pub async fn finish(&self, transfer: Arc<Transfer>, status: u8) {
+    /// Ends one response. A grouped delivery settles once its last response ends.
+    pub async fn finish(&self, transfer: Arc<Transfer>, generation: u64, status: u8) {
         let mut state = self.state.write().await;
+        let (status, epoch) = {
+            let mut delivery = transfer.delivery.lock().expect("delivery lock");
+            delivery.live -= 1;
+            if transfer.request.is_none() {
+                (status, None)
+            } else {
+                if delivery.generation == generation {
+                    delivery.archive_done |= transfer.archive && status == 1;
+                    delivery.failed |= status == 3;
+                }
+                if delivery.live > 0 {
+                    return;
+                }
+                let complete = if transfer.archive {
+                    delivery.archive_done
+                } else {
+                    transfer.total == Some(transfer.bytes.load(Ordering::Relaxed))
+                };
+                if complete {
+                    (1, None)
+                } else if delivery.failed {
+                    (3, None)
+                } else {
+                    (2, Some(delivery.epoch))
+                }
+            }
+        };
+        if let Some(epoch) = epoch.filter(|_| !transfer.cancel.is_cancelled()) {
+            drop(state);
+            let manager = self.clone();
+            tokio::spawn(async move {
+                tokio::select! {
+                    _ = transfer.cancel.cancelled() => {}
+                    _ = tokio::time::sleep(HANDOFF_GRACE) => {}
+                }
+                let mut state = manager.state.write().await;
+                let idle = {
+                    let delivery = transfer.delivery.lock().expect("delivery lock");
+                    delivery.live == 0 && delivery.epoch == epoch
+                };
+                if idle {
+                    manager.settle(&mut state, &transfer, 2);
+                }
+            });
+            return;
+        }
+        self.settle(&mut state, &transfer, status);
+    }
+
+    fn settle(&self, state: &mut AppState, transfer: &Arc<Transfer>, status: u8) {
         let status = if status == 1 && transfer.cancel.is_cancelled() {
             2
         } else {
@@ -688,7 +846,8 @@ impl Manager {
         if deletions.is_empty() {
             transfer.sources.lock().expect("source lock").clear();
         }
-        if !complete.is_empty() {
+        // A browser may fetch a small file twice while handing it over; announce it once.
+        if !complete.is_empty() && !transfer.announced.swap(true, Ordering::AcqRel) {
             let _ = self.events.send(AppEvent::TransferCompleted {
                 name: transfer.name.clone(),
                 device: transfer.device.clone(),

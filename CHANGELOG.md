@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Fixed one mobile download appearing as several transfers, with one completed and the rest cancelled. Android Chrome splits a download into parallel range requests; UFS now tracks every request from one tap as a single transfer. Delivery notifications, auto-stop, and saved-file receipts now work for these downloads too.
+- Interrupted browser downloads get a three-second handoff window before showing as cancelled, and resuming continues the same transfer.
+- Mobile page: swipe a file right to download, touch ripples and haptics, live progress inside download buttons, smooth progress bars, unlock and error animations, and pull-down to close previews.
+- Desktop app: rolling counters, server start and broadcast animations, animated file, transfer, and peer lists, and refined notifications and dialogs. All motion respects the system's reduced-motion setting.
+
 ## 0.1.0 — Initial release
 
 - Windows Tauri v2 desktop app with the official UFS icon, tray controls, notifications, and optional delivery sound.

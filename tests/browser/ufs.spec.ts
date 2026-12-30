@@ -133,3 +133,103 @@ test('real HTTP server protects downloads and serves exact resumed bytes', async
   });
   expect(forgedOrigin.status()).toBe(403);
 });
+
+// The host allows five PIN attempts a minute, so these tests share one sign-in.
+let session: Awaited<ReturnType<import('@playwright/test').APIRequestContext['storageState']>>;
+test.describe('one tap, one transfer', () => {
+  test.beforeAll(async ({ playwright }) => {
+    const api = await playwright.request.newContext();
+    expect((await api.post(`${host}/api/auth`, { data: { pin: '629184' } })).ok()).toBe(true);
+    session = await api.storageState();
+    await api.dispose();
+  });
+
+  test('a download split into parallel requests shows one bar that completes', async ({
+    playwright,
+  }) => {
+    // Android Chrome enables this by default. Desktop Chromium needs the flag.
+    const browser = await playwright.chromium.launch({
+      args: [
+        '--enable-features=ParallelDownloading:request_count/3/parallel_request_delay/0/parallel_request_remaining_time/0',
+      ],
+    });
+    try {
+      const page = await browser.newPage({
+        viewport: { width: 390, height: 844 },
+        storageState: session,
+      });
+      await page.addInitScript(() => {
+        Object.defineProperty(window, 'showSaveFilePicker', {
+          value: undefined,
+          configurable: true,
+        });
+      });
+      await page.goto(host);
+      const button = page.getByRole('button', { name: 'Download Holiday film.bin', exact: true });
+      const event = page.waitForEvent('download');
+      await button.click();
+      const download = await event;
+      expect((await readFile((await download.path())!)).length).toBe(48 * 1024 * 1024);
+      const rows = page.locator('#activity .transfer');
+      await expect(rows).toHaveCount(1);
+      await expect(rows).toContainText('Sent ✓');
+      await expect(button).toContainText('Sent');
+      // Outlast the handoff window: nothing may turn into a cancelled row later.
+      await page.waitForTimeout(4500);
+      await expect(rows).toHaveCount(1);
+      await expect(rows).toContainText('Sent ✓');
+    } finally {
+      await browser.close();
+    }
+  });
+
+  test('swiping a file starts one download, and a short swipe springs back', async ({
+    browser,
+  }) => {
+    const context = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+      isMobile: true,
+      storageState: session,
+    });
+    const page = await context.newPage();
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    await page.addInitScript(() => {
+      Object.defineProperty(window, 'showSaveFilePicker', { value: undefined, configurable: true });
+    });
+    let downloads = 0;
+    page.on('download', () => downloads++);
+    await page.goto(host);
+    const card = page
+      .locator('article.file')
+      .filter({ has: page.getByRole('heading', { name: 'Delivery notes.txt', exact: true }) });
+    await expect(card).toBeVisible();
+    await page.waitForTimeout(2200);
+    const box = (await card.boundingBox())!;
+    const touch = await context.newCDPSession(page);
+    const swipe = async (distance: number, screenshot?: string) => {
+      const x = box.x + 40,
+        y = box.y + 40;
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+      for (let step = 1; step <= 10; step++)
+        await touch.send('Input.dispatchTouchEvent', {
+          type: 'touchMove',
+          touchPoints: [{ x: x + (distance * step) / 10, y }],
+        });
+      if (screenshot) await page.screenshot({ path: screenshot });
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    };
+    await swipe(60);
+    await expect(card).not.toHaveClass(/swiping/);
+    await page.waitForTimeout(400);
+    expect(downloads).toBe(0);
+    const event = page.waitForEvent('download');
+    await swipe(180, 'artifacts/receiver-swipe.png');
+    expect((await event).suggestedFilename()).toBe('Delivery notes.txt');
+    await expect(page.locator('#activity .transfer')).toHaveCount(1);
+    expect(downloads).toBe(1);
+    expect(errors).toEqual([]);
+    await context.close();
+  });
+});

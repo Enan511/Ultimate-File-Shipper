@@ -77,18 +77,19 @@ Archive work is limited to two concurrent producers, 100,000 entries and 32 MiB 
 
 ## 5. Frontend walkthrough
 
-| File                                | Responsibility                                                                                                             |
-| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `src/App.tsx`                       | Navigation, desktop event subscriptions, native drop, commands, add/share/delete dialogs, clipboard offers, sound feedback |
-| `src/components/ServerPanel.tsx`    | Primary start/stop and share controls with expandable network options                                                      |
-| `src/comfortable.css`               | Readable desktop typography, larger controls, generous spacing, full-width shared library, and responsive layout           |
-| `src/components/BandwidthChart.tsx` | Actual rolling bandwidth samples and a truthful idle state                                                                 |
-| `src/components/FilesTable.tsx`     | Source paths, file types/sizes, folder ZIP labels, search, sharing, remove and source-preservation controls                |
-| `src/components/TransfersView.tsx`  | Live meters, rolling speed, ETA, cancellation, completed/cancelled/failed history                                          |
-| `src/components/SettingsView.tsx`   | Network, PIN/password, expiry, auto-stop, per-client cap, tray, notifications, sound, clipboard preferences                |
-| `src/components/ui.tsx`             | Accessible native-dialog wrapper, switches, file icons, toasts                                                             |
-| `src/lib/bridge.ts`                 | Typed IPC boundary, native clipboard writes, optional delivery chime                                                       |
-| `src-tauri/web/`                    | Entire embedded receiver: lock screen, file list, native downloads, direct-to-disk streams, preview, receipts, wake lock   |
+| File                                          | Responsibility                                                                                                             |
+| --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `src/App.tsx`                                 | Navigation, desktop event subscriptions, native drop, commands, add/share/delete dialogs, clipboard offers, sound feedback |
+| `src/components/ServerPanel.tsx`              | Primary start/stop and share controls with expandable network options                                                      |
+| `src/comfortable.css`                         | Readable desktop typography, larger controls, generous spacing, full-width shared library, and responsive layout           |
+| `src/motion.css`, `src/components/motion.tsx` | Micro-interactions, rolling counters, icon swaps; disabled by reduced-motion preferences                                   |
+| `src/components/BandwidthChart.tsx`           | Actual rolling bandwidth samples and a truthful idle state                                                                 |
+| `src/components/FilesTable.tsx`               | Source paths, file types/sizes, folder ZIP labels, search, sharing, remove and source-preservation controls                |
+| `src/components/TransfersView.tsx`            | Live meters, rolling speed, ETA, cancellation, completed/cancelled/failed history                                          |
+| `src/components/SettingsView.tsx`             | Network, PIN/password, expiry, auto-stop, per-client cap, tray, notifications, sound, clipboard preferences                |
+| `src/components/ui.tsx`                       | Accessible native-dialog wrapper, switches, file icons, toasts                                                             |
+| `src/lib/bridge.ts`                           | Typed IPC boundary, native clipboard writes, optional delivery chime                                                       |
+| `src-tauri/web/`                              | Entire embedded receiver: lock screen, file list, native downloads, direct-to-disk streams, preview, receipts, wake lock   |
 
 The dashboard receives Tauri telemetry events every 500 ms. Receiver activity uses authenticated polling, which works through Quick Tunnels without SSE. User-controlled names and paths are rendered as text, never HTML.
 
@@ -100,6 +101,7 @@ A drained HTTP response proves that bytes were offered to the transport, not tha
 
 - In browsers supporting File System Access, download chunks are written directly to the chosen destination, with exact local progress. A receipt is sent only after the writable file closes successfully.
 - Other browsers use their native download manager, which supports large files and individual-file resume without buffering the whole file in the page. The receiver must check Downloads and explicitly select **I saved this download** if source deletion is enabled.
+- The page tags each tap with a `request` id. Browsers may split one download into parallel ranges or restart it, so requests with the same id form one transfer. Overlapping bytes count once, and a restart from byte zero discards earlier coverage. Requests without an id are tracked individually.
 - Partial ranges are merged by peer, item, and ETag. Repeating the same range cannot manufacture full coverage. Media previews do not count toward deletion or auto-stop.
 - Before deletion, original paths and file size/modification snapshots are rechecked. Changed sources are retained. Directory cleanup deletes only downloaded, unchanged manifest entries and uses non-recursive directory removal; newly added files survive.
 - An original is retained while another transfer uses that item. Auto-stop waits for the saved-file receipt when deletion is armed.

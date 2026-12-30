@@ -56,6 +56,7 @@ pub async fn response(
     peer: Peer,
     items: Vec<SharedItem>,
     method: Method,
+    request: Option<uuid::Uuid>,
 ) -> Result<Response<Body>, crate::server::ApiError> {
     use crate::server::ApiError;
     if items.is_empty() {
@@ -98,6 +99,7 @@ pub async fn response(
         &peer,
         &items,
         TransferPlan {
+            request,
             name,
             total: None,
             preview: false,
@@ -107,15 +109,16 @@ pub async fn response(
         },
         &cancel,
     ));
-    manager
-        .register(transfer.clone())
+    // ZIP streams have no offsets, so a repeated request always starts over.
+    let registered = manager
+        .register(transfer, true)
         .await
         .map_err(|_| ApiError::busy())?;
-    response = response.header("x-ufs-transfer-id", transfer.id.to_string());
+    response = response.header("x-ufs-transfer-id", registered.0.id.to_string());
     // The producer is backpressured by this 256 KiB pipe. No temporary ZIP exists.
     let (mut reader, writer) = tokio::io::duplex(CHUNK_SIZE * 4);
     let producer = tokio::spawn(write_archive(writer, entries, items));
-    let mut guard = TransferGuard::new(manager, transfer, permit);
+    let mut guard = TransferGuard::new(manager, registered, permit);
     guard.archive_permit = Some(archive_permit);
     guard.producer = Some(producer.abort_handle());
     let stream = async_stream::try_stream! {

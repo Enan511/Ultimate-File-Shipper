@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import { Cable, ChevronDown, Globe2, Power, QrCode, Radio, Settings2, Wifi } from 'lucide-react';
 import type { Settings, Snapshot } from '../types';
 
@@ -20,8 +21,11 @@ export default function ServerPanel({
   const [expanded, setExpanded] = useState(false);
   const { server, settings } = snapshot;
   const locked = server.online || !!busy;
+  const connecting = busy === 'start_server' || server.tunnelStatus === 'connecting';
   return (
-    <section className={`server-panel panel ${server.online ? 'online' : ''}`}>
+    <section
+      className={`server-panel panel ${server.online ? 'online' : ''} ${connecting ? 'connecting' : ''}`}
+    >
       <div className="server-primary-row">
         <div className="server-summary">
           <span className="server-symbol">
@@ -30,13 +34,12 @@ export default function ServerPanel({
           <div>
             <strong>
               Sharing server{' '}
-              <span className={`status-pill ${server.online ? 'online' : ''}`}>
+              <span
+                className={`status-pill ${server.online ? 'online' : ''}`}
+                key={connecting ? 'connecting' : String(server.online)}
+              >
                 <i />
-                {server.tunnelStatus === 'connecting'
-                  ? 'CONNECTING'
-                  : server.online
-                    ? 'ONLINE'
-                    : 'OFFLINE'}
+                {connecting ? 'CONNECTING' : server.online ? 'ONLINE' : 'OFFLINE'}
               </span>
             </strong>
             <span>
@@ -53,7 +56,7 @@ export default function ServerPanel({
             </button>
           )}
           <button
-            className={`server-toggle ${server.online ? 'stop' : ''}`}
+            className={`server-toggle ${server.online ? 'stop' : ''} ${busy === 'start_server' || busy === 'stop_server' ? 'working' : ''}`}
             onClick={onToggle}
             disabled={!!busy}
           >
@@ -90,58 +93,69 @@ export default function ServerPanel({
           <ChevronDown size={15} className={expanded ? 'rotated' : ''} />
         </button>
       </div>
-      {expanded && (
-        <div className="server-options" id="connection-options">
-          <div className="server-option">
-            <span>Sharing mode</span>
-            <div className="mode-switch">
-              <button
-                className={settings.mode === 'lan' ? 'selected' : ''}
-                disabled={locked}
-                onClick={() => onChange({ mode: 'lan' })}
-              >
-                <Wifi size={16} />
-                Local
-              </button>
-              <button
-                className={settings.mode === 'global' ? 'selected' : ''}
-                disabled={locked}
-                onClick={() => onChange({ mode: 'global' })}
-              >
-                <Globe2 size={16} />
-                Global
-              </button>
+      <AnimatePresence initial={false}>
+        {expanded && (
+          <motion.div
+            key="options"
+            style={{ overflow: 'hidden' }}
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: 'auto', opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.24, ease: [0.2, 0.8, 0.2, 1] }}
+          >
+            <div className="server-options" id="connection-options">
+              <div className="server-option">
+                <span>Sharing mode</span>
+                <div className="mode-switch">
+                  <button
+                    className={settings.mode === 'lan' ? 'selected' : ''}
+                    disabled={locked}
+                    onClick={() => onChange({ mode: 'lan' })}
+                  >
+                    <Wifi size={16} />
+                    Local
+                  </button>
+                  <button
+                    className={settings.mode === 'global' ? 'selected' : ''}
+                    disabled={locked}
+                    onClick={() => onChange({ mode: 'global' })}
+                  >
+                    <Globe2 size={16} />
+                    Global
+                  </button>
+                </div>
+              </div>
+              <div className="server-option adapter-option">
+                <label htmlFor="adapter">Network adapter</label>
+                <div className="adapter-select">
+                  <Cable size={17} />
+                  <select
+                    id="adapter"
+                    value={settings.interfaceIp || ''}
+                    disabled={locked || settings.mode === 'global'}
+                    onChange={(event) => onChange({ interfaceIp: event.target.value || null })}
+                  >
+                    <option value="">Auto-detect adapter</option>
+                    {snapshot.interfaces.map((adapter) => (
+                      <option value={adapter.ip} key={adapter.ip}>
+                        {adapter.name} · {adapter.ip}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown size={14} />
+                </div>
+              </div>
+              <div className="server-option port-option">
+                <span>Preferred port</span>
+                <button className="port-settings-button" onClick={onSettings}>
+                  {settings.port}
+                  <span>Edit in Settings</span>
+                </button>
+              </div>
             </div>
-          </div>
-          <div className="server-option adapter-option">
-            <label htmlFor="adapter">Network adapter</label>
-            <div className="adapter-select">
-              <Cable size={17} />
-              <select
-                id="adapter"
-                value={settings.interfaceIp || ''}
-                disabled={locked || settings.mode === 'global'}
-                onChange={(event) => onChange({ interfaceIp: event.target.value || null })}
-              >
-                <option value="">Auto-detect adapter</option>
-                {snapshot.interfaces.map((adapter) => (
-                  <option value={adapter.ip} key={adapter.ip}>
-                    {adapter.name} · {adapter.ip}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown size={14} />
-            </div>
-          </div>
-          <div className="server-option port-option">
-            <span>Preferred port</span>
-            <button className="port-settings-button" onClick={onSettings}>
-              {settings.port}
-              <span>Edit in Settings</span>
-            </button>
-          </div>
-        </div>
-      )}
+          </motion.div>
+        )}
+      </AnimatePresence>
     </section>
   );
 }

@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import type { ReactNode } from 'react';
 import {
   X,
@@ -13,6 +14,7 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import type { SharedItem } from '../types';
+import { spring } from './motion';
 
 export function FileGlyph({ item }: { item: SharedItem }) {
   const Icon = item.isDirectory
@@ -118,30 +120,41 @@ export interface Toast {
 export function Toasts({ toasts, dismiss }: { toasts: Toast[]; dismiss: (id: number) => void }) {
   return (
     <div className="toasts" aria-live="polite">
-      {toasts.map((toast) => (
-        <div className={`toast ${toast.error ? 'error' : ''}`} key={toast.id}>
-          {toast.error ? <AlertCircle size={18} /> : <Check size={18} />}
-          <span>{toast.message}</span>
-          {toast.action && (
-            <button
-              className="toast-action"
-              onClick={() => {
-                toast.action!.onClick();
-                dismiss(toast.id);
-              }}
-            >
-              {toast.action.label}
-            </button>
-          )}
-          <button
-            className="icon-button"
-            aria-label="Dismiss notification"
-            onClick={() => dismiss(toast.id)}
+      <AnimatePresence mode="popLayout">
+        {toasts.map((toast) => (
+          <motion.div
+            className={`toast ${toast.error ? 'error' : ''}`}
+            key={toast.id}
+            layout="position"
+            initial={{ opacity: 0, y: 24, scale: 0.92 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, x: 40 }}
+            transition={spring}
           >
-            <X size={14} />
-          </button>
-        </div>
-      ))}
+            {toast.error ? <AlertCircle size={18} /> : <Check size={18} />}
+            <span>{toast.message}</span>
+            {toast.action && (
+              <button
+                className="toast-action"
+                onClick={() => {
+                  toast.action!.onClick();
+                  dismiss(toast.id);
+                }}
+              >
+                {toast.action.label}
+              </button>
+            )}
+            <button
+              className="icon-button"
+              aria-label="Dismiss notification"
+              onClick={() => dismiss(toast.id)}
+            >
+              <X size={14} />
+            </button>
+            {!toast.action && <i className="toast-life" />}
+          </motion.div>
+        ))}
+      </AnimatePresence>
     </div>
   );
 }

@@ -23,6 +23,7 @@ pub const CHUNK_SIZE: usize = 64 * 1024;
 pub struct TransferGuard {
     manager: Manager,
     pub transfer: Arc<Transfer>,
+    generation: u64,
     status: u8,
     _permit: OwnedSemaphorePermit,
     pub producer: Option<tokio::task::AbortHandle>,
@@ -30,10 +31,15 @@ pub struct TransferGuard {
 }
 
 impl TransferGuard {
-    pub fn new(manager: Manager, transfer: Arc<Transfer>, permit: OwnedSemaphorePermit) -> Self {
+    pub fn new(
+        manager: Manager,
+        (transfer, generation): (Arc<Transfer>, u64),
+        permit: OwnedSemaphorePermit,
+    ) -> Self {
         Self {
             manager,
             transfer,
+            generation,
             status: 2,
             _permit: permit,
             producer: None,
@@ -61,13 +67,19 @@ impl TransferGuard {
             ));
         }
         peer.limiter.wait(bytes, &self.transfer.cancel).await?;
-        self.transfer
-            .bytes
-            .fetch_add(bytes as u64, Ordering::Relaxed);
+        // Grouped files are measured by the offsets they cover instead.
+        if self.transfer.request.is_none() || self.transfer.archive {
+            self.transfer.count(self.generation, bytes as u64);
+        }
         self.manager
             .bytes
             .fetch_add(bytes as u64, Ordering::Relaxed);
         Ok(())
+    }
+    fn cover(&self, start: u64, length: u64) {
+        if self.transfer.request.is_some() {
+            self.transfer.cover(self.generation, start, length);
+        }
     }
 }
 
@@ -81,7 +93,9 @@ impl Drop for TransferGuard {
         // Hyper may drop a Content-Length body immediately after its final frame,
         // without polling for another None. All promised bytes have been offered
         // to the transport at that point; receiver receipts remain separate.
+        let generation = self.generation;
         let status = if self.status == 2
+            && self.transfer.request.is_none()
             && !self.transfer.cancel.is_cancelled()
             && self.transfer.total == Some(self.transfer.bytes.load(Ordering::Relaxed))
         {
@@ -91,7 +105,7 @@ impl Drop for TransferGuard {
         };
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
             runtime.spawn(async move {
-                manager.finish(transfer, status).await;
+                manager.finish(transfer, generation, status).await;
             });
         }
     }
@@ -143,6 +157,7 @@ pub async fn file_response(
     headers: HeaderMap,
     method: Method,
     preview: bool,
+    request: Option<uuid::Uuid>,
 ) -> Result<Response<Body>, crate::server::ApiError> {
     use crate::server::ApiError;
     let mut file = files::open_checked(&item.stamp, &item.source_path)
@@ -289,12 +304,14 @@ pub async fn file_response(
         .try_acquire_owned()
         .map_err(|_| ApiError::busy())?;
     let cancel = manager.state.read().await.session_cancel.clone();
-    let coverage = if item.size == 0 {
+    // Every request from one tap reports progress against the whole file.
+    let request = request.filter(|_| !preview);
+    let coverage = if request.is_some() || item.size == 0 {
         vec![Coverage {
             item: item.id,
             start: 0,
-            end: 0,
-            length: 0,
+            end: item.size.saturating_sub(1),
+            length: item.size,
             etag: etag.clone(),
         }]
     } else {
@@ -313,8 +330,9 @@ pub async fn file_response(
         &peer,
         std::slice::from_ref(&item),
         TransferPlan {
+            request,
             name: item.name.clone(),
-            total: Some(length),
+            total: Some(if request.is_some() { item.size } else { length }),
             preview,
             sources: vec![item.stamp.clone()],
             coverage,
@@ -322,12 +340,12 @@ pub async fn file_response(
         },
         &cancel,
     ));
-    manager
-        .register(transfer.clone())
+    let registered = manager
+        .register(transfer, !partial)
         .await
         .map_err(|_| ApiError::busy())?;
-    builder = builder.header("x-ufs-transfer-id", transfer.id.to_string());
-    let mut guard = TransferGuard::new(manager, transfer, permit);
+    builder = builder.header("x-ufs-transfer-id", registered.0.id.to_string());
+    let mut guard = TransferGuard::new(manager, registered, permit);
     let stream = async_stream::try_stream! {
         let mut buffer = vec![0_u8; CHUNK_SIZE];
         for range in ranges {
@@ -349,6 +367,7 @@ pub async fn file_response(
                 let read = guard.check(read)?;
                 if read == 0 { guard.check::<()>(Err(io::Error::new(io::ErrorKind::UnexpectedEof, "Source was truncated")))?; }
                 guard.chunk(read, &peer).await?;
+                guard.cover(range.end() + 1 - remaining, read as u64);
                 remaining -= read as u64;
                 yield Bytes::copy_from_slice(&buffer[..read]);
             }
